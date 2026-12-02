@@ -1,0 +1,257 @@
+#![no_std]
+
+#[cfg(test)]
+extern crate std;
+
+pub mod fruits;
+pub mod omnibuf_codec;
+pub mod physics;
+pub mod rng;
+pub mod save;
+
+pub const SAVE_VERSION: u8 = 1;
+pub const BGM_TRACK_COUNT: u8 = 4;
+
+pub use fruits::{
+    fruit_def, isqrt_u32, FruitDef, DOUBLE_CROWN_BONUS, FP_ONE, FP_SHIFT, FRUITS, INV_DIST_Q4,
+    MASS_RATIO_LUT, MAX_DIST_Q4, MAX_SPAWN_TIER, MAX_TIER, NUM_TIERS,
+};
+pub use omnibuf_codec::{
+    decode_save_data, encode_save_data, encode_save_data_opts, MAX_SAVE_PACKET_LEN,
+};
+pub use physics::{
+    FruitBody, GameState, MergeEvent, StepOutcome, COMBO_WINDOW_FRAMES, DANGER_LIMIT_FRAMES,
+    DANGER_LINE_Y_FP, DROPPER_SPEED_FAST_FP, DROPPER_SPEED_SLOW_FP, DROP_COOLDOWN_FRAMES,
+    DROP_SPAWN_Y_FP, JAR_HEIGHT_FP, JAR_HEIGHT_PX, JAR_WIDTH_FP, JAR_WIDTH_PX, MAX_FRUITS,
+    MAX_MERGE_EVENTS, SPAWN_GRACE_FRAMES,
+};
+pub use rng::XorShift32;
+pub use save::{SaveData, SavedFruit, SavedRun};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_body(tier: u8, x_px: i32, y_px: i32, vx: i32, vy: i32) -> FruitBody {
+        FruitBody {
+            tier,
+            x: x_px << FP_SHIFT,
+            y: y_px << FP_SHIFT,
+            vx,
+            vy,
+            angle: 0,
+            omega: 0,
+            grace: 0,
+            pop_timer: 0,
+            has_landed: true,
+            merged_this_step: false,
+        }
+    }
+
+    #[test]
+    fn treat_catalog_and_luts_are_valid() {
+        assert_eq!(FRUITS.len(), NUM_TIERS);
+        let mut prev_r = 0;
+        let mut prev_pts = 0;
+        for (idx, def) in FRUITS.iter().enumerate() {
+            assert_eq!(def.tier as usize, idx);
+            assert!(!def.name.is_empty());
+            assert!(def.radius_px > prev_r, "radius must grow strictly");
+            assert!(def.merge_points > prev_pts, "points must grow strictly");
+            assert_eq!(def.mass, def.radius_px * def.radius_px);
+            assert!(def.radius_px * 2 <= def.sprite_size as i32);
+            if idx <= MAX_SPAWN_TIER as usize {
+                assert!(def.spawn_weight > 0);
+            } else {
+                assert_eq!(def.spawn_weight, 0);
+            }
+            prev_r = def.radius_px;
+            prev_pts = def.merge_points;
+        }
+        assert_eq!(fruit_def(99).tier, MAX_TIER);
+
+        // Verify mass ratio symmetry: ratio(a,b) + ratio(b,a) ~= 256
+        for (a, row) in MASS_RATIO_LUT.iter().enumerate() {
+            for (b, &ab) in row.iter().enumerate() {
+                let sum = ab + MASS_RATIO_LUT[b][a];
+                assert!((255..=256).contains(&sum));
+            }
+        }
+        // Verify reciprocal LUT for Q4 distances
+        for (d, &inv) in INV_DIST_Q4.iter().enumerate().skip(2) {
+            assert_eq!(inv as usize, 65536 / d);
+        }
+    }
+
+    #[test]
+    fn integer_sqrt_accuracy() {
+        for n in 0u32..5000 {
+            let s = isqrt_u32(n);
+            assert!(s * s <= n);
+            assert!((s + 1) * (s + 1) > n);
+        }
+        for &n in &[100_000u32, 1_000_000, 500_000_000, u32::MAX - 100] {
+            let s = isqrt_u32(n) as u64;
+            assert!(s * s <= n as u64);
+            assert!((s + 1) * (s + 1) > n as u64);
+        }
+    }
+
+    #[test]
+    fn dropper_movement_clamping_gravity_and_single_landing_sound() {
+        let mut game = GameState::new(42, 0);
+        game.current_tier = 4; // Purin r = 13
+        game.clamp_dropper_x();
+
+        for _ in 0..100 {
+            game.move_dropper(-1, false);
+        }
+        assert_eq!(game.dropper_x, (13 + 1) << FP_SHIFT);
+
+        for _ in 0..200 {
+            game.move_dropper(1, false);
+        }
+        assert_eq!(game.dropper_x, (JAR_WIDTH_PX - 13 - 1) << FP_SHIFT);
+
+        assert!(game.drop_current().is_some());
+        assert_eq!(game.fruit_count(), 1);
+        assert!(!game.can_drop());
+
+        let mut landing_sounds = 0u32;
+        for _ in 0..120 {
+            let out = game.step_frame();
+            if out.first_landed {
+                landing_sounds += 1;
+            }
+        }
+        assert_eq!(
+            landing_sounds, 1,
+            "dropped piece must trigger landing tap exactly once"
+        );
+        assert!(game.can_drop());
+        let f = game.active_fruits()[0];
+        assert_eq!(f.y, JAR_HEIGHT_FP - fruit_def(4).radius_fp());
+        assert!(f.vy.abs() <= 4);
+        assert!(!game.game_over);
+    }
+
+    #[test]
+    fn same_tier_treats_merge_and_chain_combo() {
+        let mut game = GameState::new(7, 0);
+        game.push_fruit(test_body(0, 56, JAR_HEIGHT_PX - 5, 64, 0));
+        game.push_fruit(test_body(0, 64, JAR_HEIGHT_PX - 5, -64, 0));
+        game.push_fruit(test_body(1, 72, JAR_HEIGHT_PX - 7, -32, 0));
+
+        let mut total_merges = 0u32;
+        for _ in 0..30 {
+            let out = game.step_frame();
+            total_merges += out.merge_count as u32;
+        }
+
+        assert_eq!(total_merges, 2, "expected 2-step chain merge");
+        assert_eq!(game.fruit_count(), 1);
+        assert_eq!(game.active_fruits()[0].tier, 2);
+        assert_eq!(game.best_combo, 2);
+        assert_eq!(game.score, 12);
+        assert_eq!(game.max_tier, 2);
+    }
+
+    #[test]
+    fn double_crown_pop_awards_bonus_and_clears_both() {
+        let mut game = GameState::new(99, 0);
+        game.push_fruit(test_body(MAX_TIER, 34, JAR_HEIGHT_PX - 30, 64, 0));
+        game.push_fruit(test_body(MAX_TIER, 86, JAR_HEIGHT_PX - 30, -64, 0));
+
+        let mut popped = false;
+        for _ in 0..10 {
+            let out = game.step_frame();
+            for ev in out.merge_slice() {
+                if ev.is_double_crown {
+                    popped = true;
+                }
+            }
+        }
+
+        assert!(popped);
+        assert_eq!(game.fruit_count(), 0);
+        assert_eq!(game.score, DOUBLE_CROWN_BONUS);
+        assert_eq!(game.crowns, 1);
+    }
+
+    #[test]
+    fn overflow_danger_triggers_game_over() {
+        let mut game = GameState::new(55, 0);
+        game.push_fruit(test_body(10, 60, JAR_HEIGHT_PX - 30, 0, 0));
+        game.push_fruit(test_body(9, 60, JAR_HEIGHT_PX - 30 - 57, 0, 0));
+        game.push_fruit(test_body(8, 60, 12, 0, 0));
+
+        let mut ended = false;
+        for _ in 0..(DANGER_LIMIT_FRAMES + 20) {
+            let out = game.step_frame();
+            if out.became_game_over {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended);
+        assert!(game.game_over);
+    }
+
+    #[test]
+    fn omnibuf_round_trip_and_official_runtime_cross_check() {
+        let mut game = GameState::new(0x1234_5678, 900);
+        game.score = 1480;
+        game.high_score = 1480;
+        game.merges = 34;
+        game.crowns = 1;
+        game.max_tier = 10;
+        game.drops = 42;
+        game.best_combo = 4;
+        game.push_fruit(test_body(5, 42, 100, -18, 12));
+        game.push_fruit(test_body(2, 80, 110, 24, 0));
+
+        let mut save = SaveData {
+            version: SAVE_VERSION,
+            high_score: 1480,
+            total_games: 8,
+            total_merges: 210,
+            total_watermelons: 3,
+            best_combo: 5,
+            bgm_track: 2,
+            bgm_muted: false,
+            sfx_muted: true,
+            active_run: Some(game.to_saved_run()),
+        };
+
+        let mut buf = [0u8; MAX_SAVE_PACKET_LEN];
+        let len = encode_save_data(&save, &mut buf).expect("encode_save_data failed");
+        let pkt = &buf[..len];
+        assert!(len < MAX_SAVE_PACKET_LEN);
+
+        let meta = omnibuf::field0::read_field0_schema_meta(pkt)
+            .expect("official omnibuf rejected Field #0");
+        assert_eq!(meta.type_name, "suika.v1.SaveData");
+        let json = omnibuf::decode_blind_json(pkt).expect("official omnibuf blind decode failed");
+        assert!(json.contains("\"high_score\":1480"), "json: {json}");
+        assert!(json.contains("\"bgm_track\":2"), "json: {json}");
+        assert!(json.contains("\"sfx_muted\":true"), "json: {json}");
+        assert!(json.contains("\"active_run\":{"), "json: {json}");
+
+        let decoded = decode_save_data(pkt).expect("decode_save_data failed");
+        assert_eq!(decoded, save);
+
+        let mut compact = [0u8; MAX_SAVE_PACKET_LEN];
+        let clen = encode_save_data_opts(&save, &mut compact, false).unwrap();
+        assert!(clen < len);
+        assert_eq!(decode_save_data(&compact[..clen]).unwrap(), save);
+
+        let restored = GameState::from_saved_run(decoded.active_run.as_ref().unwrap(), 500);
+        assert_eq!(restored.fruit_count(), 2);
+        assert_eq!(restored.score, 1480);
+
+        save.record_game_over(&restored);
+        assert!(save.active_run.is_none());
+        assert_eq!(save.total_games, 9);
+        assert_eq!(save.total_watermelons, 4);
+    }
+}

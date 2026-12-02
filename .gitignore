@@ -1,0 +1,7 @@
+/suika_core/target/
+/suika_gba/target/
+*.gba
+*.sav
+*.ss*
+.DS_Store
+/verify_out/

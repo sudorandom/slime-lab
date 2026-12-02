@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package suika.v1;
+
+// A single fruit currently resting or moving inside the jar.
+message SavedFruit {
+  uint32 tier = 1;
+  // Q8.8 fixed-point position inside the jar (0..120 px scaled by 256).
+  sint32 x_fp = 2;
+  sint32 y_fp = 3;
+  // Q8.8 fixed-point velocity in pixels per frame.
+  sint32 vx_fp = 4;
+  sint32 vy_fp = 5;
+  // Angle in 0..65535 (full circle) and angular velocity per frame.
+  uint32 angle = 6;
+  sint32 omega = 7;
+}
+
+// Snapshot of an in-progress Suika run for mid-game SRAM resume.
+message SavedRun {
+  repeated SavedFruit fruits = 1;
+  uint32 current_tier = 2;
+  uint32 next_tier = 3;
+  sint32 dropper_x_fp = 4;
+  uint32 score = 5;
+  uint32 merges = 6;
+  uint32 watermelons = 7;
+  uint32 max_tier = 8;
+  uint32 drops = 9;
+  uint32 best_combo = 10;
+  uint32 rng_state = 11;
+}
+
+// Top-level cartridge save stored as an OmniBuf packet inside GBA SRAM.
+message SaveData {
+  uint32 version = 1;
+  uint32 high_score = 2;
+  uint32 total_games = 3;
+  uint32 total_merges = 4;
+  uint32 total_watermelons = 5;
+  uint32 best_combo = 6;
+  uint32 bgm_track = 7;
+  bool bgm_muted = 8;
+  bool sfx_muted = 9;
+  SavedRun active_run = 10;
+}
