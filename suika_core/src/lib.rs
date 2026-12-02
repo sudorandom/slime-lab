@@ -208,7 +208,7 @@ mod tests {
             game.push_fruit(b);
         }
 
-        for _ in 0..240 {
+        for _ in 0..360 {
             game.step_frame();
         }
 
@@ -235,6 +235,35 @@ mod tests {
             }
         }
         assert_eq!(jitter_moves, 0, "settled pile must not shake or jitter");
+    }
+
+    #[test]
+    fn slime_rolls_freely_off_curved_dome_without_sticking() {
+        let mut game = GameState::new(12, 0);
+        // Place a large Golem on the floor and drop a Moss Slime slightly right of its crest.
+        game.push_fruit(test_body(8, 60, JAR_HEIGHT_PX - 24, 0, 0));
+        game.push_fruit(test_body(2, 66, JAR_HEIGHT_PX - 24 - 24 - 12, 0, 0));
+
+        for _ in 0..90 {
+            game.step_frame();
+        }
+
+        let moss = game
+            .active_fruits()
+            .iter()
+            .find(|f| f.tier == 2)
+            .expect("moss slime present");
+        // Must roll all the way down off the Golem onto (or near) the cauldron floor!
+        assert!(
+            moss.y_px() >= JAR_HEIGHT_PX - 12,
+            "slime stuck on dome instead of rolling down: y_px={}",
+            moss.y_px()
+        );
+        assert!(
+            moss.x_px() >= 84,
+            "slime did not roll sideways off dome: x_px={}",
+            moss.x_px()
+        );
     }
 
     #[test]

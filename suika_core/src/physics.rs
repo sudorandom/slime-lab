@@ -40,13 +40,13 @@ const DEAD_TIER: u8 = 0xFF;
 /// Physics tuning constants (1 fast impulse pass + 1 lightweight position relaxation pass).
 const GRAVITY_FP: i32 = 64; // 0.25 px/frame^2
 const MAX_SPEED_FP: i32 = 896; // 3.5 px/frame cap (<< 10 px min diameter, zero tunneling)
-const RESTITUTION_NUM: i32 = 24; // soft cushioned bounce (~0.09)
-const BOUNCE_VEL_THRESHOLD: i32 = 220; // quiet settling without chatter
+const RESTITUTION_NUM: i32 = 48; // lively jelly bounce (~0.19)
+const BOUNCE_VEL_THRESHOLD: i32 = 170; // bouncy drops, quiet resting contacts
 const MERGE_TOUCH_PAD_FP: i32 = 88; // slight magnetic touch forgiveness (~0.34 px)
-/// Tiny overlap tolerance (~0.12 px) so resting circles stop fighting over sub-pixel scraps.
-const PENETRATION_SLOP_FP: i32 = 30;
-/// Consecutive calm frames required before a supported slime enters zero-jitter sleep.
-const SLEEP_THRESHOLD_FRAMES: u8 = 10;
+/// Tiny overlap tolerance (~0.10 px) so resting circles stop fighting over sub-pixel scraps.
+const PENETRATION_SLOP_FP: i32 = 26;
+/// Consecutive truly-still frames before a supported slime enters zero-jitter sleep (~0.30s).
+const SLEEP_THRESHOLD_FRAMES: u8 = 18;
 /// Sub-pixel hysteresis deadband (~0.625 px) preventing +/-1px boundary flicker while settling.
 const RENDER_HYSTERESIS_FP: i32 = 160;
 
@@ -524,9 +524,10 @@ impl GameState {
 
             f.supported = false;
 
-            f.vx = (f.vx * 238) >> 8;
-            f.vy = (f.vy * 250) >> 8;
-            if f.vx.abs() < 10 {
+            // Light air damping so slimes glide and roll freely into pockets.
+            f.vx = (f.vx * 252) >> 8;
+            f.vy = (f.vy * 254) >> 8;
+            if f.vx.abs() < 4 {
                 f.vx = 0;
             }
 
@@ -577,7 +578,7 @@ impl GameState {
                         0
                     };
                 }
-                f.vx = (f.vx * 220) >> 8;
+                f.vx = (f.vx * 244) >> 8;
             }
         }
 
@@ -595,17 +596,17 @@ impl GameState {
         self.solve_pairs_position_only();
         self.clamp_walls_only();
 
-        // 4. Update sleep timers, clamp micro-velocities, and hysteresis-filter render pixels.
+        // 4. Update sleep timers (only when genuinely stopped, never killing slow rolls!).
         let mut overflowing = false;
         for f in &mut self.fruits[..self.fruit_count] {
             if !had_merges {
                 let moved = (f.x - f.prev_x).abs() + (f.y - f.prev_y).abs();
-                if f.supported && moved < 112 && f.vx.abs() < 128 {
+                if f.supported && moved < 72 && f.vx.abs() < 96 {
                     f.calm_frames = f.calm_frames.saturating_add(1).min(SLEEP_THRESHOLD_FRAMES);
-                    if f.calm_frames >= 3 {
-                        // Drain residual stack & pinch-pocket vibration smoothly before sleep lock-in.
-                        f.vx = (f.vx * 128) >> 8;
-                        f.vy = (f.vy * 128) >> 8;
+                    if f.calm_frames >= 8 {
+                        // Gentle settle damping only after already virtually motionless for 8 frames.
+                        f.vx = (f.vx * 168) >> 8;
+                        f.vy = (f.vy * 168) >> 8;
                     }
                     if f.is_sleeping() {
                         f.vx = 0;
@@ -756,9 +757,8 @@ impl GameState {
                 let rvy = b.vy - a.vy;
                 let vel_n = (rvx * nx + rvy * ny) >> FP_SHIFT;
 
-                // Wake a sleeping slime ONLY on a real impact velocity (well above 1-frame gravity = 64),
-                // never from static resting weight or a pinched pocket!
-                if vel_n < -150 {
+                // Wake a sleeping slime on real collision impacts (safely above 1-frame gravity = 64).
+                if vel_n < -145 {
                     a.wake();
                     b.wake();
                 }
@@ -805,9 +805,9 @@ impl GameState {
                     b.vx += (nx * imp_b) >> FP_SHIFT;
                     b.vy += (ny * imp_b) >> FP_SHIFT;
 
-                    // Stronger tangential friction stops sideways resting vibration.
+                    // Slippery jelly tangential friction so slimes roll naturally off domes!
                     let vel_t = (-rvx * ny + rvy * nx) >> FP_SHIFT;
-                    let jt = (-vel_t * 72) >> 8;
+                    let jt = (-vel_t * 18) >> 8;
                     let jt_a = (jt * ratio_a) >> 8;
                     let jt_b = jt - jt_a;
 
