@@ -5,6 +5,7 @@
 extern crate alloc;
 
 use agb::save::{SaveManager, SaveSlotManager};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use suika_core::{
     decode_save_data, encode_save_data, SaveData, BGM_TRACK_COUNT, MAX_SAVE_PACKET_LEN,
@@ -15,12 +16,17 @@ const SAVE_MAGIC: [u8; 32] = *b"SUIKAGBA_OMNIBUF_SAVE_V01_000000";
 
 pub struct Storage {
     slots: Option<SaveSlotManager<()>>,
+    /// Heap-allocated (EWRAM) scratch buffer so saving never consumes GBA IWRAM stack.
+    encode_buf: Box<[u8; MAX_SAVE_PACKET_LEN]>,
 }
 
 impl Storage {
     pub fn init(save_manager: &mut SaveManager) -> Self {
         let slots = save_manager.init_sram::<()>(1, SAVE_MAGIC).ok();
-        Self { slots }
+        Self {
+            slots,
+            encode_buf: Box::new([0u8; MAX_SAVE_PACKET_LEN]),
+        }
     }
 
     pub fn load(&mut self) -> SaveData {
@@ -45,11 +51,10 @@ impl Storage {
         let Some(slots) = self.slots.as_mut() else {
             return;
         };
-        let mut buf = [0u8; MAX_SAVE_PACKET_LEN];
-        let Some(len) = encode_save_data(data, &mut buf) else {
+        let Some(len) = encode_save_data(data, &mut self.encode_buf[..]) else {
             return;
         };
-        let packet: &[u8] = &buf[..len];
+        let packet: &[u8] = &self.encode_buf[..len];
         let _ = slots.write(0, &packet, &());
     }
 }

@@ -323,4 +323,41 @@ mod tests {
         assert_eq!(save.total_games, 9);
         assert_eq!(save.total_watermelons, 4);
     }
+
+    #[test]
+    fn max_capacity_48_slimes_omnibuf_round_trip() {
+        let mut game = GameState::new(0xDEAD_BEEF, 99_999);
+        game.score = 123_456;
+        game.high_score = 123_456;
+        game.merges = 512;
+        game.crowns = 3;
+        game.max_tier = MAX_TIER;
+        game.drops = 600;
+        game.best_combo = 12;
+
+        for i in 0..MAX_FRUITS {
+            let tier = (i % NUM_TIERS) as u8;
+            let x = 15 + ((i * 19) % 90) as i32;
+            let y = 15 + ((i * 23) % 95) as i32;
+            let vx = if i % 2 == 0 { 420 } else { -420 };
+            let vy = if i % 3 == 0 { 580 } else { -310 };
+            assert!(game.push_fruit(test_body(tier, x, y, vx, vy)));
+        }
+        assert_eq!(game.fruit_count(), MAX_FRUITS);
+
+        let mut save = SaveData::default();
+        save.snapshot_run(&game);
+
+        let mut buf = [0u8; MAX_SAVE_PACKET_LEN];
+        let len = encode_save_data(&save, &mut buf)
+            .expect("48-slime SaveData must fit in MAX_SAVE_PACKET_LEN");
+        assert!(len < MAX_SAVE_PACKET_LEN);
+
+        let decoded = decode_save_data(&buf[..len]).expect("decode 48-slime save failed");
+        assert_eq!(decoded, save);
+        let restored = GameState::from_saved_run(decoded.active_run.as_ref().unwrap(), 0);
+        assert_eq!(restored.fruit_count(), MAX_FRUITS);
+        assert_eq!(restored.score, 123_456);
+        assert_eq!(restored.high_score, 123_456);
+    }
 }

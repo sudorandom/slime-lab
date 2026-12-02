@@ -21,6 +21,10 @@ use crate::render::{Renderer, ScreenMode, HELD_FRUIT_SCREEN_Y, JAR_PX_X, JAR_PX_
 use crate::storage::Storage;
 
 const TRACK_TOAST_FRAMES: u8 = 90;
+/// Debounce frames (~0.33s) before auto-saving after a drop, landing, or merge settles.
+const AUTOSAVE_DEBOUNCE_FRAMES: u8 = 20;
+/// Maximum frames (~1.0s) a dirty board waits before forcing an SRAM auto-save.
+const AUTOSAVE_MAX_WAIT_FRAMES: u8 = 60;
 
 #[inline]
 fn tri_to_i8(t: Tri) -> i8 {
@@ -60,6 +64,9 @@ fn main(mut gba: Gba) -> ! {
     let mut run_start_best: u32 = save_data.high_score;
     let mut celebrated_new_best = false;
     let mut track_toast_timer: u8 = 0;
+    let mut save_dirty = false;
+    let mut save_debounce: u8 = 0;
+    let mut save_max_wait: u8 = 0;
 
     let mut game = GameState::new(0x1357_9BDF, save_data.high_score);
     let mut fx = FxState::new(0x2468_ACE1, 0);
@@ -129,6 +136,9 @@ fn main(mut gba: Gba) -> ! {
                             run_start_best = save_data.high_score;
                             celebrated_new_best = false;
                             track_toast_timer = 0;
+                            save_dirty = false;
+                            save_debounce = 0;
+                            save_max_wait = 0;
                             mode = ScreenMode::Playing;
                             audio.resume_bgm();
                             audio.play_sfx(Sfx::Switch);
@@ -143,6 +153,9 @@ fn main(mut gba: Gba) -> ! {
                             run_start_best = save_data.high_score;
                             celebrated_new_best = false;
                             track_toast_timer = 0;
+                            save_dirty = false;
+                            save_debounce = 0;
+                            save_max_wait = 0;
                             mode = ScreenMode::Playing;
                             audio.resume_bgm();
                             audio.play_sfx(Sfx::Switch);
@@ -174,17 +187,24 @@ fn main(mut gba: Gba) -> ! {
                 if input.is_just_pressed(Button::Start) {
                     save_data.snapshot_run(&game);
                     storage.save(&save_data);
+                    save_dirty = false;
+                    save_debounce = 0;
+                    save_max_wait = 0;
                     menu_idx = 0;
                     mode = ScreenMode::Paused;
                     audio.play_sfx(Sfx::Switch);
                     renderer.draw_pause_overlay(&save_data, menu_idx, fx.tick);
                 } else {
-                    // Live track switcher with SELECT.
+                    // Live track switcher with SELECT (also snapshots current board so SRAM stays fresh).
                     if input.is_just_pressed(Button::Select) {
                         let (t, muted) = audio.next_live_track();
                         save_data.bgm_track = t;
                         save_data.bgm_muted = muted;
+                        save_data.snapshot_run(&game);
                         storage.save(&save_data);
+                        save_dirty = false;
+                        save_debounce = 0;
+                        save_max_wait = 0;
                         track_toast_timer = TRACK_TOAST_FRAMES;
                         audio.play_sfx(Sfx::Switch);
                     }
@@ -201,7 +221,9 @@ fn main(mut gba: Gba) -> ! {
                     }
 
                     // Drop current treat with A.
+                    let mut dropped_now = false;
                     if input.is_just_pressed(Button::A) && game.drop_current().is_some() {
+                        dropped_now = true;
                         fx.trigger_drop(JAR_PX_X + game.dropper_x_px(), HELD_FRUIT_SCREEN_Y);
                         audio.play_sfx(Sfx::Drop);
                     }
@@ -254,6 +276,9 @@ fn main(mut gba: Gba) -> ! {
                         is_new_best = game.score > run_start_best && game.score > 0;
                         save_data.record_game_over(&game);
                         storage.save(&save_data);
+                        save_dirty = false;
+                        save_debounce = 0;
+                        save_max_wait = 0;
                         audio.pause_bgm();
                         audio.play_sfx(Sfx::GameOver);
                         menu_idx = 0;
@@ -261,6 +286,30 @@ fn main(mut gba: Gba) -> ! {
                         renderer.draw_play_dynamic(&game, &save_data, &fx, 0);
                         renderer.draw_gameover_overlay(&game, is_new_best, menu_idx, fx.tick);
                     } else {
+                        // Auto-save mid-run cauldron, score, and high score after drops, landings, or merges
+                        // so resetting or closing the emulator without pausing preserves progress!
+                        if dropped_now
+                            || step.first_landed
+                            || step.merge_count > 0
+                            || step.new_high_score
+                        {
+                            if !save_dirty {
+                                save_max_wait = AUTOSAVE_MAX_WAIT_FRAMES;
+                            }
+                            save_dirty = true;
+                            save_debounce = AUTOSAVE_DEBOUNCE_FRAMES;
+                        }
+                        if save_dirty {
+                            save_debounce = save_debounce.saturating_sub(1);
+                            save_max_wait = save_max_wait.saturating_sub(1);
+                            if save_debounce == 0 || save_max_wait == 0 || step.new_high_score {
+                                save_data.snapshot_run(&game);
+                                storage.save(&save_data);
+                                save_dirty = false;
+                                save_debounce = 0;
+                                save_max_wait = 0;
+                            }
+                        }
                         renderer.draw_play_dynamic(&game, &save_data, &fx, track_toast_timer);
                     }
                 }

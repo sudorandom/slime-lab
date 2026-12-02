@@ -10,9 +10,9 @@ use crate::fruits::{MAX_SPAWN_TIER, MAX_TIER};
 use crate::save::{SaveData, SavedFruit, SavedRun};
 use crate::{BGM_TRACK_COUNT, MAX_FRUITS};
 
-/// Generous fixed stack buffer size for encoding a self-describing `suika.v1.SaveData` packet
-/// containing up to 48 fruits + Field #0 schema metadata.
-pub const MAX_SAVE_PACKET_LEN: usize = 2048;
+/// Generous fixed buffer size for encoding a self-describing `suika.v1.SaveData` packet
+/// containing up to 48 slimes + Field #0 schema metadata.
+pub const MAX_SAVE_PACKET_LEN: usize = 2560;
 
 // OmniBuf v1 wire types (Spec §3)
 const WIRE_UINT: u8 = 0;

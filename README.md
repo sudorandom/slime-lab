@@ -21,7 +21,7 @@ Load `slime-lab.gba` in any GBA emulator (mGBA, RetroArch, OpenEmu, Delta) or co
 
 ## Gameplay & Features
 
-- **11 Glowing RPG Slimes & Arcane Relics**: Drop and fuse Mana Pips, Dew Slimes, Moss Slimes, Amber Slimes, Ruby Magma Slimes, Amethyst Void Slimes, Spectral Frost Wisps, Elixir Potion Slimes, Rune Golem Cores, and Wyrm Eggs inside a riveted cast-iron cauldron to brew a crowned King Slime. Merging two King Slimes triggers a +1000 Royal Fusion.
+- **11 Glowing RPG Slimes**: Drop and fuse Mana Pips, Dew Slimes, Moss Slimes, Amber Slimes, Ruby Flame Slimes, Amethyst Crystal Slimes, Spectral Wisps, Elixir Potion Slimes, Runic Golem Slimes, and Horned Wyrm Slimes inside a riveted cast-iron cauldron to brew a crowned King Slime. Merging two King Slimes triggers a +1000 Royal Fusion.
 - **60 FPS Zero-Division Fixed-Point Physics**: Pure Q24.8 integer circle physics on the ARM7TDMI CPU using packed dense storage, precomputed reciprocal and mass-ratio lookup tables, and upright hardware `Object` sprites with zero distracting spin.
 - **Wizard Hat Aim Guide & Grimoire Sidebar**: A floating enchanted wizard hat projects a dotted aim line into the cauldron. The burnished brass sidebar tracks score, best run, next slime, active merge chain, and an 11-tier alchemy bar highlighting your highest brewed slime.
 - **4-Track 16-Bit RPG Apothecary Soundtrack**: Four original 18157 Hz seamlessly looping tracks (`POTION`, `TAVERN`, `ARCANE`, `DUNGEON`) plus 9 phase-clean alchemy SFX routed across dedicated non-overlapping mixer channels. Press `SELECT` during play to cycle tracks live, or toggle audio from the Title or Pause menu.

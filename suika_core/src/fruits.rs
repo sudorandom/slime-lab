@@ -119,7 +119,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 9,
-        name: "WYRM EGG",
+        name: "WYRM",
         radius_px: 27,
         mass: 729,
         merge_points: 55,

@@ -65,50 +65,61 @@ EMBER_RED     = hex_rgba("#E8525A")  # 13. Ruby pill / hearth ember / boil alert
 SLIME_MINT    = hex_rgba("#52D97E")  # 14. Glowing alchemy slime emerald
 WHITE         = hex_rgba("#FFFFFF")  # 15. Specular gloss white
 
-# Glowing Jewel-Tone RPG Slime & Artifact Palettes (each sprite <= 13 opaque colors!)
-PIP_LIGHT     = hex_rgba("#B8FFFF")
-PIP_MID       = hex_rgba("#4AE2F5")
-PIP_DARK      = hex_rgba("#1D8EB8")
+# Glowing Jewel-Tone 4-Stop RPG Slime Palettes (hue-shifted highlights & deep rims!)
+PIP_LIGHT     = hex_rgba("#CCFFFF")
+PIP_MID       = hex_rgba("#52EAFF")
+PIP_DARK      = hex_rgba("#1EA8D9")
+PIP_DEEP      = hex_rgba("#116699")
 
-DEW_LIGHT     = hex_rgba("#9EE0FF")
-DEW_MID       = hex_rgba("#3CA2F2")
-DEW_DARK      = hex_rgba("#1F5BB8")
+DEW_LIGHT     = hex_rgba("#B5EBFF")
+DEW_MID       = hex_rgba("#42ADFF")
+DEW_DARK      = hex_rgba("#1E6EE0")
+DEW_DEEP      = hex_rgba("#133E99")
 
-MOSS_LIGHT    = hex_rgba("#B2FA8C")
-MOSS_MID      = hex_rgba("#4ECF68")
-MOSS_DARK     = hex_rgba("#23804B")
+MOSS_LIGHT    = hex_rgba("#C9FF94")
+MOSS_MID      = hex_rgba("#56DB6E")
+MOSS_DARK     = hex_rgba("#249C54")
+MOSS_DEEP     = hex_rgba("#14613B")
 
-AMBER_LIGHT   = hex_rgba("#FFF099")
-AMBER_MID     = hex_rgba("#F7B538")
-AMBER_DARK    = hex_rgba("#C26A1B")
+AMBER_LIGHT   = hex_rgba("#FFF5AD")
+AMBER_MID     = hex_rgba("#FFC23D")
+AMBER_DARK    = hex_rgba("#E0801B")
+AMBER_DEEP    = hex_rgba("#994610")
 
-RUBY_LIGHT    = hex_rgba("#FF9E94")
-RUBY_MID      = hex_rgba("#F04652")
-RUBY_DARK     = hex_rgba("#9E1C34")
+RUBY_LIGHT    = hex_rgba("#FFB39E")
+RUBY_MID      = hex_rgba("#F54556")
+RUBY_DARK     = hex_rgba("#BA1D3D")
+RUBY_DEEP     = hex_rgba("#6E0F29")
 
-VOID_LIGHT    = hex_rgba("#DFB8FF")
-VOID_MID      = hex_rgba("#9B5CE6")
-VOID_DARK     = hex_rgba("#57299E")
+VOID_LIGHT    = hex_rgba("#F0CCFF")
+VOID_MID      = hex_rgba("#AA66F5")
+VOID_DARK     = hex_rgba("#6E30BF")
+VOID_DEEP     = hex_rgba("#3E1878")
 
-WISP_LIGHT    = hex_rgba("#D8FFF8")
-WISP_MID      = hex_rgba("#6AEAD8")
-WISP_DARK     = hex_rgba("#2B9E9B")
+WISP_LIGHT    = hex_rgba("#E0FFFA")
+WISP_MID      = hex_rgba("#66F2DE")
+WISP_DARK     = hex_rgba("#24B0AE")
+WISP_DEEP     = hex_rgba("#136E78")
 
-ELIXIR_LIGHT  = hex_rgba("#FFC2EA")
-ELIXIR_MID    = hex_rgba("#EB5CAD")
-ELIXIR_DARK   = hex_rgba("#9E266B")
+ELIXIR_LIGHT  = hex_rgba("#FFD4F2")
+ELIXIR_MID    = hex_rgba("#F55EB4")
+ELIXIR_DARK   = hex_rgba("#BD2A7E")
+ELIXIR_DEEP   = hex_rgba("#70144F")
 
-GOLEM_LIGHT   = hex_rgba("#9DA6BF")
-GOLEM_MID     = hex_rgba("#67718C")
-GOLEM_DARK    = hex_rgba("#3C4359")
+GOLEM_LIGHT   = hex_rgba("#A8B4D1")
+GOLEM_MID     = hex_rgba("#6B799E")
+GOLEM_DARK    = hex_rgba("#424D6E")
+GOLEM_DEEP    = hex_rgba("#262D45")
 
-WYRM_LIGHT    = hex_rgba("#76E6B8")
-WYRM_MID      = hex_rgba("#2A9E7D")
-WYRM_DARK     = hex_rgba("#145C4F")
+WYRM_LIGHT    = hex_rgba("#94F5C0")
+WYRM_MID      = hex_rgba("#2EB882")
+WYRM_DARK     = hex_rgba("#187A5E")
+WYRM_DEEP     = hex_rgba("#0D4A3F")
 
-KING_LIGHT    = hex_rgba("#9CE4FF")
-KING_MID      = hex_rgba("#3898F5")
-KING_DARK     = hex_rgba("#1C4EA8")
+KING_LIGHT    = hex_rgba("#B5EBFF")
+KING_MID      = hex_rgba("#3CA6FF")
+KING_DARK     = hex_rgba("#1E66DB")
+KING_DEEP     = hex_rgba("#133B94")
 
 BLUSH_CORAL   = hex_rgba("#FF829E")
 
@@ -352,6 +363,7 @@ def draw_mini_slime_tile(c: Canvas, idx: int, tier: int, highlight: bool) -> Non
     mid, light, dark, accent = styles[tier]
 
     if tier == 0:
+        # Mana Pip tiny glowing teardrop
         pat = [
             "........",
             "...oo...",
@@ -359,6 +371,42 @@ def draw_mini_slime_tile(c: Canvas, idx: int, tier: int, highlight: bool) -> Non
             ".olmdmo.",
             "..omdo..",
             "...oo...",
+            "........",
+            "........",
+        ]
+    elif tier == 2:
+        # Moss Slime with cute tiny sprout
+        pat = [
+            "..aooa..",
+            "..oooo..",
+            ".olmmmo.",
+            ".ommmmo.",
+            ".omdddo.",
+            "..oooo..",
+            "........",
+            "........",
+        ]
+    elif tier == 4:
+        # Ruby Flame Slime with glowing crest
+        pat = [
+            "...aa...",
+            "..oooo..",
+            ".olmmmo.",
+            ".ommmmo.",
+            ".omdddo.",
+            "..oooo..",
+            "........",
+            "........",
+        ]
+    elif tier == 5:
+        # Amethyst Crystal-Eared Slime
+        pat = [
+            ".ao..oa.",
+            ".oooooo.",
+            ".olmmmo.",
+            ".ommmmo.",
+            ".omdddo.",
+            "..oooo..",
             "........",
             "........",
         ]
@@ -375,15 +423,27 @@ def draw_mini_slime_tile(c: Canvas, idx: int, tier: int, highlight: bool) -> Non
             "........",
         ]
     elif tier == 8:
-        # Rune Golem with glowing cyan rune
+        # Runic Golem Slime with glowing cyan diamond rune
         pat = [
             "..oooo..",
-            ".olmmlo.",
-            "omaoaamo",
+            ".olamlo.",
             "ommmmmmo",
-            "omdaddmo",
+            "omaoaamo",
+            "omddddmo",
             ".omddmo.",
             "..oooo..",
+            "........",
+        ]
+    elif tier == 9:
+        # Horned Emerald Wyrm Slime
+        pat = [
+            ".a....a.",
+            ".aooooa.",
+            "olmmmmmo",
+            "ommmmmmo",
+            "omdaadmo",
+            ".oooooo.",
+            "........",
             "........",
         ]
     elif tier == 10:
@@ -399,6 +459,7 @@ def draw_mini_slime_tile(c: Canvas, idx: int, tier: int, highlight: bool) -> Non
             "........",
         ]
     else:
+        # Classic plump RPG slime droplet
         pat = [
             "...oo...",
             "..olmo..",
@@ -897,41 +958,111 @@ def draw_chunky_word(
 
 
 def draw_title_slime_emblem(c: Canvas, cx: int, cy: int, r: int, crowned: bool) -> None:
-    """Draws a glowing RPG slime emblem (azure or crowned king slime) on the title banner."""
-    outer_sq = (r + 0.78) * (r + 0.78)
-    inner_sq = (r - 0.45) * (r - 0.45)
+    """Draws a plump, glossy RPG slime emblem (moss or crowned king slime) on the title banner."""
     hi = KING_LIGHT if crowned else MOSS_LIGHT
     mid = KING_MID if crowned else MOSS_MID
     dark = KING_DARK if crowned else MOSS_DARK
+    deep = KING_DEEP if crowned else MOSS_DEEP
 
-    for dy in range(-r - 2, r + 3):
-        for dx in range(-r - 2, r + 3):
-            d2 = dx * dx + dy * dy
-            if d2 <= outer_sq and d2 > inner_sq:
-                c.set(cx + dx, cy + dy, INK_DARK)
-            elif d2 <= inner_sq:
-                if dx + dy < -r + 5:
-                    col = hi
-                elif dx + dy > r - 3:
-                    col = dark
-                else:
-                    col = mid
-                c.set(cx + dx, cy + dy, col)
-    c.fill_rect(cx - r // 2, cy - r // 2, 3, 2, WHITE)
+    patch = Canvas(36, 36, TRANSPARENT)
+    pcx, pcy = 18, 19
+
+    # Plump classic RPG slime silhouette (full lower cheeks, gentle top dome/tip)
+    rx = r - 0.6
+    ry = r - 1.2
+    for py in range(2, 34):
+        for px in range(2, 34):
+            dx = px - pcx
+            dy = py - pcy
+            nx = dx / rx
+            ny = dy / ry
+            cheek_boost = 1.0 + 0.06 * math.exp(-((ny - 0.35) / 0.45) ** 2)
+            tip_narrow = 1.0 - (0.16 * ((-ny - 0.25) ** 1.6) if (not crowned and ny < -0.25) else 0.0)
+            adj_nx = nx / max(0.35, cheek_boost * tip_narrow)
+            adj_ny = ny * (1.06 if ny > 0.72 else 1.0)
+            d = math.hypot(adj_nx, adj_ny)
+            if d > 1.0:
+                continue
+
+            dot_l = -0.60 * nx - 0.80 * ny
+            belly = ((nx + 0.06) / 0.54) ** 2 + ((ny - 0.50) / 0.23) ** 2
+            if d > 0.80 and (0.55 * nx + 0.83 * ny) > 0.12:
+                col = deep
+            elif belly < 1.0 and d < 0.78:
+                col = hi
+            elif (0.55 * nx + 0.83 * ny) > 0.42 or d > 0.89:
+                col = dark
+            elif dot_l > 0.48 and d < 0.85:
+                col = hi
+            else:
+                col = mid
+            patch.set(px, py, col)
+
+    # Cute sprout (left moss slime) or royal jeweled crown (right king slime)
     if crowned:
-        # Little gold RPG crown on top!
-        c.fill_rect(cx - 5, cy - r - 3, 11, 4, GOLD_HI)
-        c.hline(cx - 5, cy - r + 1, 11, INK_DARK)
-        c.set(cx - 4, cy - r - 4, GOLD_HI)
-        c.set(cx, cy - r - 4, GOLD_HI)
-        c.set(cx + 4, cy - r - 4, GOLD_HI)
-        c.set(cx, cy - r - 1, EMBER_RED)
-    # Cute bright RPG eyes & smile
-    c.fill_rect(cx - 5, cy - 1, 2, 3, INK_DARK)
-    c.fill_rect(cx + 3, cy - 1, 2, 3, INK_DARK)
-    c.set(cx - 5, cy - 1, WHITE)
-    c.set(cx + 3, cy - 1, WHITE)
-    c.hline(cx - 2, cy + 3, 4, INK_DARK)
+        ct = pcy - r + 1
+        patch.fill_rect(pcx - 6, ct, 13, 4, GOLD_HI)
+        patch.hline(pcx - 6, ct + 3, 13, BRASS_MID)
+        for sx in (-6, -2, 2, 6):
+            patch.fill_rect(pcx + sx - (0 if sx >= 0 else 0), ct - 3, 2 if abs(sx) == 2 else 1, 3, GOLD_HI)
+        patch.fill_rect(pcx - 1, ct - 3, 3, 3, GOLD_HI)
+        patch.set(pcx, ct - 4, GOLD_HI)
+        patch.set(pcx - 5, ct - 2, WHITE)
+        patch.set(pcx, ct - 3, WHITE)
+        patch.set(pcx, ct + 1, EMBER_RED)
+        patch.set(pcx - 4, ct + 1, SLIME_MINT)
+        patch.set(pcx + 4, ct + 1, SLIME_MINT)
+    else:
+        # Tiny 2-leaf clover sprout nestled on moss slime crown
+        st = pcy - r
+        patch.vline(pcx, st - 1, 3, MOSS_DARK)
+        patch.fill_rect(pcx - 3, st - 2, 3, 2, MOSS_LIGHT)
+        patch.set(pcx - 2, st - 1, MOSS_MID)
+        patch.fill_rect(pcx + 1, st - 2, 3, 2, MOSS_MID)
+        patch.set(pcx + 2, st - 2, MOSS_LIGHT)
+
+    # Curved white specular gloss arc
+    patch.set(pcx - 6, pcy - 6, WHITE)
+    patch.set(pcx - 5, pcy - 7, WHITE)
+    patch.set(pcx - 4, pcy - 7, WHITE)
+    patch.set(pcx - 7, pcy - 4, WHITE)
+
+    # Crisp 4-neighbor INK_DARK auto-outline
+    outline_pts: List[Tuple[int, int]] = []
+    for py in range(1, 35):
+        for px in range(1, 35):
+            if patch.get(px, py)[3] == 0:
+                if (
+                    patch.get(px - 1, py)[3] > 0
+                    or patch.get(px + 1, py)[3] > 0
+                    or patch.get(px, py - 1)[3] > 0
+                    or patch.get(px, py + 1)[3] > 0
+                ):
+                    outline_pts.append((px, py))
+    for px, py in outline_pts:
+        patch.set(px, py, INK_DARK)
+
+    if crowned:
+        patch.hline(pcx - 6, pcy - r + 5, 13, INK_DARK)
+
+    # Expressive RPG eyes, cheeks & tucked smile
+    ey = pcy + 1
+    patch.fill_rect(pcx - 6, ey - 2, 3, 4, INK_DARK)
+    patch.fill_rect(pcx + 4, ey - 2, 3, 4, INK_DARK)
+    patch.set(pcx - 6, ey - 2, WHITE)
+    patch.set(pcx + 4, ey - 2, WHITE)
+    patch.fill_rect(pcx - 8, ey + 2, 2, 1, BLUSH_CORAL)
+    patch.fill_rect(pcx + 7, ey + 2, 2, 1, BLUSH_CORAL)
+    patch.hline(pcx - 1, ey + 2, 3, INK_DARK)
+    patch.set(pcx - 2, ey + 1, INK_DARK)
+    patch.set(pcx + 2, ey + 1, INK_DARK)
+
+    # Blit patch onto title banner
+    for py in range(36):
+        for px in range(36):
+            col = patch.get(px, py)
+            if col[3] > 0:
+                c.set(cx - pcx + px, cy - pcy + py, col)
 
 
 def build_title_bg() -> Canvas:
@@ -988,70 +1119,234 @@ def build_title_bg() -> Canvas:
 # 3. 11 Glowing RPG Slimes & Arcane Relics Sprite Generator
 # =============================================================================
 
+def apply_pixel_outline(patch: Canvas, outline_col: RGBA = INK_DARK) -> None:
+    """Applies a uniform 1px 4-neighbor pixel-art outline around all opaque pixels."""
+    pts: List[Tuple[int, int]] = []
+    for y in range(patch.h):
+        for x in range(patch.w):
+            if patch.get(x, y)[3] == 0:
+                if (
+                    patch.get(x - 1, y)[3] > 0
+                    or patch.get(x + 1, y)[3] > 0
+                    or patch.get(x, y - 1)[3] > 0
+                    or patch.get(x, y + 1)[3] > 0
+                ):
+                    pts.append((x, y))
+    for x, y in pts:
+        patch.set(x, y, outline_col)
+
+
+def draw_rounded_eye(
+    c: Canvas,
+    cx: int,
+    cy: int,
+    ew: int,
+    eh: int,
+    body_col: RGBA = INK_DARK,
+    glint_col: RGBA = WHITE,
+    iris_col: Optional[RGBA] = None,
+) -> None:
+    """Draws a crisp rounded 16-bit RPG pixel eye centered at (cx, cy)."""
+    x0 = cx - ew // 2
+    y0 = cy - eh // 2
+    for dy in range(eh):
+        for dx in range(ew):
+            # Shave outer corners on eyes >= 3x4 so they look soft and oval!
+            if ew >= 3 and eh >= 4:
+                is_corner = (dx in (0, ew - 1)) and (dy in (0, eh - 1))
+                if is_corner:
+                    continue
+            c.set(x0 + dx, y0 + dy, body_col)
+
+    # Optional warm/luminous lower iris gleam (used on Wyrm & larger eyes)
+    if iris_col is not None and ew >= 3 and eh >= 4:
+        c.hline(x0 + 1, y0 + eh - 2, max(1, ew - 2), iris_col)
+
+    # Crisp upper-left catchlight sparkle (kept restrained so eyes stay soulful & dark!)
+    if ew <= 2:
+        c.set(x0, y0, glint_col)
+    elif ew == 3:
+        c.set(x0, y0 + (1 if eh >= 4 else 0), glint_col)
+    elif ew == 4:
+        c.set(x0 + 1, y0 + 1, glint_col)
+        c.set(x0 + 1, y0 + 2, glint_col)
+    else:
+        # 5x6 royal eyes: clean 2x2 upper-left sparkle (leaves rich dark pupil!)
+        c.set(x0 + 1, y0 + 1, glint_col)
+        c.set(x0 + 2, y0 + 1, glint_col)
+        c.set(x0 + 1, y0 + 2, glint_col)
+
+
+def draw_curved_specular(
+    c: Canvas,
+    cx: int,
+    cy: int,
+    rx: float,
+    ry: float,
+    r: int,
+) -> None:
+    """Draws a smooth curved white jelly gloss arc + companion dot in the upper-left."""
+    if r <= 5:
+        c.set(cx - 2, cy - 2, WHITE)
+        return
+    if r <= 7:
+        c.set(cx - 3, cy - 3, WHITE)
+        c.set(cx - 2, cy - 4, WHITE)
+        return
+
+    # Parametric curved crescent hugging the upper-left jelly dome
+    arc_r = 0.65
+    thick = 0.72 if r < 16 else (1.05 if r < 24 else 1.30)
+    steps = max(12, r * 2)
+    a_start = math.radians(-148.0)
+    a_end = math.radians(-112.0)
+    for s in range(steps + 1):
+        t = s / steps
+        ang = a_start + (a_end - a_start) * t
+        px_f = cx + math.cos(ang) * rx * arc_r
+        py_f = cy + math.sin(ang) * ry * arc_r
+        # Taper thickness at the ends of the crescent!
+        taper = math.sin(t * math.pi)
+        rad = thick * (0.45 + 0.55 * taper)
+        ir = int(math.ceil(rad))
+        for oy in range(-ir, ir + 1):
+            for ox in range(-ir, ir + 1):
+                if ox * ox + oy * oy <= rad * rad:
+                    c.set(int(round(px_f)) + ox, int(round(py_f)) + oy, WHITE)
+
+    # Companion jelly gloss dot just below-left of the crescent
+    dot_ang = math.radians(-163.0)
+    dx_dot = int(round(cx + math.cos(dot_ang) * rx * 0.68))
+    dy_dot = int(round(cy + math.sin(dot_ang) * ry * 0.68))
+    c.set(dx_dot, dy_dot, WHITE)
+    if r >= 18:
+        c.set(dx_dot + 1, dy_dot, WHITE)
+        c.set(dx_dot, dy_dot + 1, WHITE)
+
+
 def draw_slime_face(
     c: Canvas,
     cx: int,
     cy: int,
     r: int,
-    eye_col: RGBA = INK_DARK,
-    blush_col: RGBA = BLUSH_CORAL,
-    white_col: RGBA = WHITE,
-    happy_arc: bool = False,
-    glow_eyes: Optional[RGBA] = None,
+    tier: int,
+    hi_col: RGBA,
 ) -> None:
+    """Draws adorable, expressive 16-bit RPG slime faces with varied tier personalities."""
     if r <= 5:
-        c.set(cx - 2, cy, eye_col)
-        c.set(cx + 1, cy, eye_col)
-        c.hline(cx - 1, cy + 2, 2, eye_col)
-        return
-    if r <= 8:
-        c.fill_rect(cx - 3, cy - 1, 2, 2, eye_col)
-        c.fill_rect(cx + 1, cy - 1, 2, 2, eye_col)
-        c.set(cx - 3, cy - 1, white_col)
-        c.set(cx + 1, cy - 1, white_col)
-        c.hline(cx - 1, cy + 2, 2, eye_col)
+        # Tier 0: Mana Pip (tiny cute innocent eyes + 1px smile)
+        c.fill_rect(cx - 2, cy - 1, 1, 2, INK_DARK)
+        c.fill_rect(cx + 2, cy - 1, 1, 2, INK_DARK)
+        c.set(cx, cy + 1, INK_DARK)
         return
 
-    eye_sep = max(3, int(r * 0.34))
+    if r <= 7:
+        # Tier 1: Dew Slime (iconic classic blue RPG slime smile!)
+        c.fill_rect(cx - 4, cy - 1, 2, 2, INK_DARK)
+        c.fill_rect(cx + 3, cy - 1, 2, 2, INK_DARK)
+        c.set(cx - 4, cy - 1, WHITE)
+        c.set(cx + 3, cy - 1, WHITE)
+        c.set(cx - 4, cy + 2, BLUSH_CORAL)
+        c.set(cx + 4, cy + 2, BLUSH_CORAL)
+        c.hline(cx - 1, cy + 2, 3, INK_DARK)
+        return
+
+    # Tucked kawaii/RPG face geometry: eyes slightly wide-set, mouth nestled between lower eyes
+    eye_sep = max(3, int(round(r * 0.36)))
     eye_y = cy
-    ew = 2 if r < 16 else (3 if r < 25 else 4)
-    eh = 3 if r < 16 else (4 if r < 25 else 5)
+    if r <= 11:
+        ew, eh = 2, 3
+    elif r <= 15:
+        ew, eh = 3, 4
+    elif r <= 21:
+        ew, eh = 4, 5
+    elif r <= 27:
+        ew, eh = 4, 5
+    else:
+        ew, eh = 5, 6
 
-    if happy_arc:
+    if tier == 6:
+        # Wisp Slime: crisp, smooth, blissful ^ ^ happy closed eyes (preserves underlying jelly sheen!)
         for sign in (-1, 1):
             ex = cx + sign * eye_sep
-            c.hline(ex - 2, eye_y, 5, eye_col)
-            c.set(ex - 2, eye_y + 1, eye_col)
-            c.set(ex + 2, eye_y + 1, eye_col)
-            c.hline(ex - 1, eye_y - 1, 3, eye_col)
-    elif glow_eyes is not None:
-        # Glowing rune-golem eyes!
+            c.hline(ex - 2, eye_y - 2, 5, INK_DARK)
+            c.fill_rect(ex - 3, eye_y - 1, 2, 2, INK_DARK)
+            c.fill_rect(ex + 2, eye_y - 1, 2, 2, INK_DARK)
+    elif tier == 8:
+        # Runic Golem Slime: warm rounded glowing cyan rune-eyes!
         for sign in (-1, 1):
-            ex = cx + sign * eye_sep - ew // 2
-            c.fill_rect(ex - 1, eye_y - eh // 2 - 1, ew + 2, eh + 2, INK_DARK)
-            c.fill_rect(ex, eye_y - eh // 2, ew, eh, glow_eyes)
-            c.set(ex, eye_y - eh // 2, white_col)
+            ex = cx + sign * eye_sep
+            draw_rounded_eye(c, ex, eye_y, 6, 6, INK_DARK, PIP_LIGHT)
+            draw_rounded_eye(c, ex, eye_y, 4, 4, PIP_MID, WHITE, iris_col=PIP_LIGHT)
+    elif tier == 9:
+        # Wyrm Dragon Slime: bold sparkling eyes with golden dragon-iris gleam!
+        for sign in (-1, 1):
+            ex = cx + sign * eye_sep
+            draw_rounded_eye(c, ex, eye_y, ew, eh, INK_DARK, WHITE, iris_col=GOLD_HI)
     else:
+        # Classic glossy RPG slime eyes!
+        iris = hi_col if r >= 21 and tier in (7, 10) else None
         for sign in (-1, 1):
-            ex = cx + sign * eye_sep - ew // 2
-            c.fill_rect(ex, eye_y - eh // 2, ew, eh, eye_col)
-            c.set(ex, eye_y - eh // 2, white_col)
-            if ew >= 3:
-                c.set(ex + ew - 1, eye_y + eh // 2 - 1, white_col)
+            ex = cx + sign * eye_sep
+            draw_rounded_eye(c, ex, eye_y, ew, eh, INK_DARK, WHITE, iris_col=iris)
 
-    bw = 2 if r < 16 else 4
-    bh = 2 if r < 22 else 3
-    by = eye_y + max(2, eh // 2 + 1)
-    if glow_eyes is None:
-        c.fill_rect(cx - eye_sep - bw, by, bw, bh, blush_col)
-        c.fill_rect(cx + eye_sep + 1, by, bw, bh, blush_col)
+    # Soft oval cheeks tucked close beneath outer eye edges
+    if tier != 8:
+        blush = BLUSH_CORAL if tier not in (4, 7) else (AMBER_LIGHT if tier == 4 else WHITE)
+        bw = 2 if r < 14 else (3 if r < 20 else (4 if r < 27 else 5))
+        bh = 1 if r < 15 else 2
+        by = eye_y + max(2, eh // 2)
+        c.fill_rect(cx - eye_sep - ew // 2 - bw + 1, by, bw, bh, blush)
+        c.fill_rect(cx + eye_sep + ew // 2, by, bw, bh, blush)
 
-    mw = 3 if r < 16 else (5 if r < 24 else 7)
-    my = by + 1
-    mouth_col = glow_eyes if glow_eyes is not None else eye_col
-    c.hline(cx - mw // 2 + 1, my + 1, max(1, mw - 2), mouth_col)
-    c.set(cx - mw // 2, my, mouth_col)
-    c.set(cx + mw // 2, my, mouth_col)
+    # Expressive mouths tucked right between the lower half of the eyes!
+    my = eye_y + max(1, eh // 2 - 1)
+    if tier == 2:
+        # Moss Slime: adorable tiny :3 / w cat-slime smile!
+        c.set(cx - 2, my, INK_DARK)
+        c.set(cx - 1, my + 1, INK_DARK)
+        c.set(cx, my, INK_DARK)
+        c.set(cx + 1, my + 1, INK_DARK)
+        c.set(cx + 2, my, INK_DARK)
+    elif tier == 4:
+        # Ruby Slime: energetic cheeky open grin!
+        c.hline(cx - 2, my, 5, INK_DARK)
+        c.hline(cx - 2, my + 1, 5, INK_DARK)
+        c.hline(cx - 1, my + 2, 3, INK_DARK)
+        c.hline(cx - 1, my + 1, 3, GOLD_HI)
+    elif tier == 6:
+        # Wisp Slime: sweet joyful open happy mouth!
+        c.hline(cx - 3, my, 7, INK_DARK)
+        c.hline(cx - 2, my + 1, 5, INK_DARK)
+        c.hline(cx - 1, my + 2, 3, INK_DARK)
+        c.hline(cx - 1, my + 1, 3, BLUSH_CORAL)
+    elif tier == 8:
+        # Runic Golem: gentle glowing cyan curved smile!
+        c.set(cx - 3, my, PIP_LIGHT)
+        c.hline(cx - 2, my + 1, 5, PIP_LIGHT)
+        c.set(cx + 3, my, PIP_LIGHT)
+    elif tier == 9:
+        # Wyrm Slime: confident dragon grin + cute tiny 1px white fang!
+        c.set(cx - 4, my, INK_DARK)
+        c.hline(cx - 3, my + 1, 7, INK_DARK)
+        c.set(cx + 4, my, INK_DARK)
+        c.set(cx + 2, my + 2, WHITE)
+        c.set(cx + 2, my + 3, INK_DARK)
+    elif tier == 10:
+        # King Slime: wide, beaming, joyful open royal RPG smile!
+        c.hline(cx - 5, my, 11, INK_DARK)
+        c.fill_rect(cx - 4, my + 1, 9, 3, INK_DARK)
+        c.hline(cx - 3, my + 4, 7, INK_DARK)
+        c.hline(cx - 3, my + 1, 7, EMBER_RED)
+        c.hline(cx - 3, my + 2, 7, EMBER_RED)
+        c.hline(cx - 2, my + 3, 5, BLUSH_CORAL)
+    else:
+        # Classic warm curved RPG slime smile
+        mw = 3 if r < 14 else (5 if r < 21 else 7)
+        half = mw // 2
+        c.set(cx - half, my, INK_DARK)
+        c.hline(cx - half + 1, my + 1, max(1, mw - 2), INK_DARK)
+        c.set(cx + half, my, INK_DARK)
 
 
 def draw_slime_sprite(
@@ -1062,150 +1357,427 @@ def draw_slime_sprite(
     tier: int,
     r: int,
 ) -> None:
-    cx = ox + size // 2
-    cy = oy + size // 2
-
+    """Renders a cohesive, lush 16-bit RPG slime sprite with uniform 1px auto-outline."""
     pal = {
-        0: (PIP_LIGHT, PIP_MID, PIP_DARK),
-        1: (DEW_LIGHT, DEW_MID, DEW_DARK),
-        2: (MOSS_LIGHT, MOSS_MID, MOSS_DARK),
-        3: (AMBER_LIGHT, AMBER_MID, AMBER_DARK),
-        4: (RUBY_LIGHT, RUBY_MID, RUBY_DARK),
-        5: (VOID_LIGHT, VOID_MID, VOID_DARK),
-        6: (WISP_LIGHT, WISP_MID, WISP_DARK),
-        7: (ELIXIR_LIGHT, ELIXIR_MID, ELIXIR_DARK),
-        8: (GOLEM_LIGHT, GOLEM_MID, GOLEM_DARK),
-        9: (WYRM_LIGHT, WYRM_MID, WYRM_DARK),
-        10: (KING_LIGHT, KING_MID, KING_DARK),
+        0: (PIP_LIGHT, PIP_MID, PIP_DARK, PIP_DEEP),
+        1: (DEW_LIGHT, DEW_MID, DEW_DARK, DEW_DEEP),
+        2: (MOSS_LIGHT, MOSS_MID, MOSS_DARK, MOSS_DEEP),
+        3: (AMBER_LIGHT, AMBER_MID, AMBER_DARK, AMBER_DEEP),
+        4: (RUBY_LIGHT, RUBY_MID, RUBY_DARK, RUBY_DEEP),
+        5: (VOID_LIGHT, VOID_MID, VOID_DARK, VOID_DEEP),
+        6: (WISP_LIGHT, WISP_MID, WISP_DARK, WISP_DEEP),
+        7: (ELIXIR_LIGHT, ELIXIR_MID, ELIXIR_DARK, ELIXIR_DEEP),
+        8: (GOLEM_LIGHT, GOLEM_MID, GOLEM_DARK, GOLEM_DEEP),
+        9: (WYRM_LIGHT, WYRM_MID, WYRM_DARK, WYRM_DEEP),
+        10: (KING_LIGHT, KING_MID, KING_DARK, KING_DEEP),
     }[tier]
-    hi, mid, dark = pal
+    hi, mid, dark, deep = pal
 
-    outer_sq = (r - 0.22) * (r - 0.22)
-    inner_sq = (r - 1.32) * (r - 1.32)
+    patch = Canvas(size, size, TRANSPARENT)
+    cx = size // 2
+    # King Slime sits 1px lower inside its 64x64 box so its golden crown fits with full outline!
+    cy = size // 2 + (1 if tier == 10 else 0)
 
-    for dy in range(-r, r + 1):
-        for dx in range(-r, r + 1):
-            d2 = dx * dx + dy * dy
-            if d2 > outer_sq:
-                continue
-            px, py = cx + dx, cy + dy
-            if d2 > inner_sq:
-                c.set(px, py, INK_DARK)
-                continue
-
-            # Glossy translucent RPG slime lighting (bright top-left + subtle bottom bounce!)
-            lx = dx + r * 0.35
-            ly = dy + r * 0.35
-            ld = math.sqrt(lx * lx + ly * ly) / max(1.0, r * 1.45)
-
-            if ld < 0.42:
-                col = hi
-            elif ld < 0.84:
-                col = mid
-            else:
-                col = dark
-
-            # Subtle internal bounce-light rim at bottom of jelly slimes!
-            if tier not in (8, 9) and dy > int(r * 0.52) and d2 > (r - 4) * (r - 4):
-                col = hi if abs(dx) < r // 2 else mid
-
-            # Tier-specific arcane textures!
-            if tier == 3:
-                # Amber slime suspended bubbles
-                if (dx - 3) ** 2 + (dy + 4) ** 2 <= 2 or (dx + 5) ** 2 + (dy - 4) ** 2 <= 1:
-                    col = WHITE
-            elif tier == 4:
-                # Ruby magma slime glowing inner ember core
-                if d2 < (r * 0.42) ** 2:
-                    col = GOLD_HI if ld < 0.55 else RUBY_LIGHT
-            elif tier == 5:
-                # Amethyst void slime twinkling starlight flecks!
-                if ((dx * 7 + dy * 11) % 23 == 0) and abs(dx) < r - 3 and abs(dy) < r - 3:
-                    col = WHITE
-            elif tier == 7:
-                # Elixir potion liquid level line + glass shimmer!
-                if dy < -r + 7:
-                    col = WHITE if (dx < -4 and dy < -r + 5) else ELIXIR_LIGHT
-                elif dy == -r + 7:
-                    col = WHITE
-            elif tier == 8:
-                # Rune Golem carved stone cracks & glowing cyan alchemy runes!
-                if abs(dx) == 0 and abs(dy) > r - 8:
-                    col = PIP_MID
-                elif abs(dy) == 0 and abs(dx) > r - 7:
-                    col = PIP_MID
-                elif (dx + dy) == 0 and abs(dx) > r - 7:
-                    col = PIP_LIGHT
-                elif abs(dx - dy) == 0 and abs(dx) > r - 7:
-                    col = PIP_LIGHT
-            elif tier == 9:
-                # Dragon Wyrm Egg scales & glowing golden dragon spots!
-                if ((dx + 30) % 9 < 3 and (dy + 30) % 9 < 3) and abs(dx) < r - 4 and abs(dy) < r - 4:
-                    col = GOLD_HI
-                elif (dx + dy + 40) % 8 == 0:
-                    col = dark
-
-            c.set(px, py, col)
-
-    # Distinct Top Silhouettes & RPG Accessories (kept inside sprite box!)
-    if tier == 2:
-        # Moss slime tiny emerald sprout
-        c.vline(cx, cy - r - 2, 3, MOSS_DARK)
-        c.fill_rect(cx - 3, cy - r - 2, 3, 2, MOSS_LIGHT)
-        c.fill_rect(cx + 1, cy - r - 2, 3, 2, MOSS_MID)
-    elif tier == 4:
-        # Ruby magma slime tiny flame crest
-        c.fill_rect(cx - 2, cy - r - 2, 5, 3, RUBY_MID)
-        c.fill_rect(cx - 1, cy - r - 3, 3, 2, GOLD_HI)
-    elif tier == 6:
-        # Spectral Frost Wisp floating arcane flame tufts!
-        for sx in (-6, 0, 6):
-            h = 5 if sx == 0 else 4
-            c.fill_rect(cx + sx - 1, cy - r - h + 2, 3, h, WISP_LIGHT)
-            c.set(cx + sx, cy - r - h + 1, WHITE)
-    elif tier == 7:
-        # Elixir Slime glass potion bottle neck & cork stopper!
-        c.fill_rect(cx - 5, cy - r - 2, 11, 3, ELIXIR_LIGHT)
-        c.hline(cx - 5, cy - r - 2, 11, INK_DARK)
-        c.fill_rect(cx - 3, cy - r - 5, 7, 3, BRASS_MID)
-        c.hline(cx - 3, cy - r - 6, 7, INK_DARK)
-        c.hline(cx - 2, cy - r - 5, 5, GOLD_HI)
-    elif tier == 10:
-        # Radiant King Slime gleaming jeweled golden RPG Crown!
-        cy_top = cy - r + 2
-        c.fill_rect(cx - 9, cy_top - 1, 19, 5, GOLD_HI)
-        c.hline(cx - 9, cy_top + 4, 19, INK_DARK)
-        for px_pt in (-8, -3, 3, 8):
-            c.fill_rect(cx + px_pt - 1, cy_top - 4, 3, 4, GOLD_HI)
-            c.set(cx + px_pt, cy_top - 3, WHITE)
-        c.set(cx, cy_top + 1, EMBER_RED)
-        c.set(cx - 5, cy_top + 1, EMBER_RED)
-        c.set(cx + 5, cy_top + 1, EMBER_RED)
-
-    # Glossy jelly highlight arc
-    gx = cx - max(2, int(r * 0.42))
-    gy = cy - max(2, int(r * 0.42))
-    if r <= 7:
-        c.set(gx, gy, WHITE)
-    elif r <= 15:
-        c.fill_rect(gx, gy, 2, 2, WHITE)
+    # Interior radii (1px inside physics radius `r` so auto-outline lands right on radius `r`!)
+    if tier == 10:
+        rx = r - 1.15
+        ry = r - 2.35
     else:
-        c.fill_rect(gx, gy, 4, 3, WHITE)
-        c.set(gx + 1, gy + 3, hi)
+        rx = r - 0.95
+        ry = r - 1.05
 
-    # Adorable Expressive RPG Slime Face!
-    blush = BLUSH_CORAL if tier not in (4, 7) else WHITE
-    draw_slime_face(
-        c,
-        cx,
-        cy + (2 if tier in (7, 10) else (1 if r >= 13 else 0)),
-        r,
-        eye_col=INK_DARK,
-        blush_col=blush,
-        white_col=WHITE,
-        happy_arc=(tier in (6, 10)),
-        glow_eyes=(PIP_LIGHT if tier == 8 else None),
+    # Gentle teardrop peak on classic droplet slimes (Mana Pip, Dew, Amber)
+    teardrop = 0.22 if tier in (0, 1) else (0.10 if tier == 3 else 0.0)
+    # Soft plump lower cheeks on jelly slimes
+    plump = 0.05 if tier not in (7, 8) else 0.02
+
+    # 1. Paint Organic Slime Body + 4-Stop Translucent Jelly Shading
+    for py in range(1, size - 1):
+        for px in range(1, size - 1):
+            dx = px - cx
+            dy = py - cy
+            nx = dx / rx
+            ny = dy / ry
+
+            # Organic plump lower cheeks + optional subtle classic slime teardrop crown
+            cheek = 1.0 + plump * math.exp(-((ny - 0.32) / 0.42) ** 2)
+            tip = 1.0 - (teardrop * ((-ny - 0.20) ** 1.55) if (teardrop > 0.0 and ny < -0.20) else 0.0)
+            adj_nx = nx / max(0.32, cheek * tip)
+            # Subtle soft flat-bottom cushion at very base for settled jelly look
+            adj_ny = ny * (1.03 if ny > 0.72 else 1.0)
+            d = math.hypot(adj_nx, adj_ny)
+            if d > 1.0:
+                continue
+
+            dot_l = -0.60 * nx - 0.80 * ny
+            shadow_dir = 0.56 * nx + 0.83 * ny
+
+            if tier == 8:
+                # Runic Golem Slime: chiseled dungeon-stone bevel facets (not jelly!)
+                if d > 0.82 and shadow_dir > 0.05:
+                    col = deep
+                elif shadow_dir > 0.40 or d > 0.90:
+                    col = dark
+                elif dot_l > 0.46 and d < 0.84:
+                    col = hi
+                else:
+                    col = mid
+                # Subtle faceted corner glint along upper-left bevel
+                if 0.68 < d < 0.80 and dot_l > 0.62:
+                    col = hi
+            elif tier == 7:
+                # Elixir Potion Slime: glassy flask interior with curved wavy liquid surface!
+                wave_y = -0.56 + 0.05 * math.sin(nx * 4.5)
+                if ny < wave_y - 0.08:
+                    # Translucent upper glass dome air pocket
+                    col = WHITE if (nx < -0.18 and d < 0.85) else hi
+                elif ny < wave_y + 0.07:
+                    # Bright curved liquid meniscus foam line
+                    col = WHITE if abs(nx) < 0.72 else hi
+                else:
+                    belly = ((nx + 0.04) / 0.56) ** 2 + ((ny - 0.53) / 0.24) ** 2
+                    if d > 0.80 and shadow_dir > 0.08:
+                        col = deep
+                    elif belly < 1.0 and d < 0.78:
+                        col = hi
+                    elif shadow_dir > 0.42 or d > 0.90:
+                        col = dark
+                    elif dot_l > 0.35 and d < 0.84:
+                        col = hi
+                    else:
+                        col = mid
+            elif tier == 9:
+                # Wyrm Dragon Slime: lush emerald body + scalloped warm cream-gold dragon belly!
+                belly_curve = (nx / 0.62) ** 2 + ((ny - 0.62) / 0.36) ** 2
+                if belly_curve < 1.0 and ny > 0.32 and d < 0.88:
+                    # Warm golden dragon belly scales with gentle horizontal ridges
+                    band = int((py - cy) % 5)
+                    if band == 0:
+                        col = BRASS_MID
+                    elif nx < 0.15:
+                        col = AMBER_LIGHT
+                    else:
+                        col = GOLD_HI
+                elif d > 0.80 and shadow_dir > 0.08:
+                    col = deep
+                elif shadow_dir > 0.40 or d > 0.90:
+                    col = dark
+                elif dot_l > 0.44 and d < 0.84:
+                    col = hi
+                else:
+                    col = mid
+            else:
+                # Classic Luminous Translucent Jelly Slimes (Pip..Wisp, King Slime)!
+                belly = ((nx + 0.04) / 0.54) ** 2 + ((ny - 0.51) / 0.23) ** 2
+                if d > 0.80 and shadow_dir > 0.08:
+                    col = deep
+                elif belly < 1.0 and d < 0.78:
+                    # Ruby gets warm centered golden ember glow inside its lower jelly belly!
+                    if tier == 4 and (nx / 0.38) ** 2 + ((ny - 0.52) / 0.16) ** 2 < 1.0:
+                        col = GOLD_HI
+                    else:
+                        col = hi
+                elif shadow_dir > 0.42 or d > 0.90:
+                    col = dark
+                elif dot_l > 0.46 and d < 0.84:
+                    col = hi
+                elif d > 0.78 and dot_l > 0.58:
+                    col = hi
+                else:
+                    col = mid
+
+            patch.set(px, py, col)
+
+    # 2. Tier-Specific Interior Details (kept crisp & away from the face!)
+    if tier == 3:
+        # Amber Honey Slime: two tiny cute translucent honey bubbles on upper right & lower left
+        for bx, by in ((cx + 5, cy - 4), (cx - 6, cy + 4)):
+            patch.fill_rect(bx, by, 2, 2, AMBER_LIGHT)
+            patch.set(bx, by, WHITE)
+            patch.set(bx + 1, by + 1, AMBER_DARK)
+    elif tier == 5:
+        # Amethyst Crystal Slime: two crisp 4-point arcane star glints (not dandruff!)
+        for sx, sy in ((cx + 7, cy - 5), (cx - 8, cy + 4)):
+            patch.set(sx, sy, WHITE)
+            patch.set(sx - 1, sy, VOID_LIGHT)
+            patch.set(sx + 1, sy, VOID_LIGHT)
+            patch.set(sx, sy - 1, VOID_LIGHT)
+            patch.set(sx, sy + 1, VOID_LIGHT)
+    elif tier == 7:
+        # Elixir Flask Slime: 3 cute rising round potion bubbles inside the liquid
+        for bx, by, br in ((cx - 10, cy + 5, 2), (cx + 11, cy - 2, 2), (cx + 7, cy + 10, 1)):
+            if br == 2:
+                patch.fill_rect(bx, by, 3, 3, ELIXIR_LIGHT)
+                patch.set(bx, by, WHITE)
+                patch.set(bx + 2, by + 2, ELIXIR_DARK)
+            else:
+                patch.fill_rect(bx, by, 2, 2, WHITE)
+    elif tier == 8:
+        # Runic Golem Slime: glowing cyan diamond alchemy rune carved cleanly on forehead!
+        ry_top = cy - 12
+        rune_pat = [
+            "...o...",
+            "..oco..",
+            ".ocwco.",
+            "ocwlwco",
+            ".ocwco.",
+            "..oco..",
+            "...o...",
+        ]
+        patch.draw_pattern(
+            cx - 3,
+            ry_top - 3,
+            rune_pat,
+            {"o": GOLEM_DEEP, "c": PIP_DARK, "l": PIP_MID, "w": PIP_LIGHT},
+        )
+        patch.set(cx, ry_top, WHITE)
+        # Tiny natural stone chip accent on lower-right rim (clean & subtle)
+        patch.set(cx + 14, cy + 10, GOLEM_DEEP)
+        patch.set(cx + 15, cy + 11, GOLEM_DEEP)
+        patch.set(cx + 16, cy + 11, GOLEM_DEEP)
+    elif tier == 9:
+        # Wyrm Dragon Slime: subtle crescent emerald scale shimmer along upper brow!
+        for sx, sy in ((cx - 6, cy - 13), (cx, cy - 15), (cx + 6, cy - 13), (cx - 11, cy - 8), (cx + 11, cy - 8)):
+            patch.hline(sx - 1, sy, 3, WYRM_DARK)
+            patch.set(sx - 2, sy - 1, WYRM_DARK)
+            patch.set(sx + 2, sy - 1, WYRM_DARK)
+            patch.hline(sx - 1, sy - 1, 3, WYRM_LIGHT)
+    elif tier == 10:
+        # King Slime: tiny royal starlight glint on the right cheek/rim
+        patch.set(cx + 17, cy - 8, WHITE)
+        patch.set(cx + 16, cy - 8, KING_LIGHT)
+        patch.set(cx + 18, cy - 8, KING_LIGHT)
+        patch.set(cx + 17, cy - 9, KING_LIGHT)
+        patch.set(cx + 17, cy - 7, KING_LIGHT)
+
+    # 3. Glossy Curved Specular Highlight Arc (skip harsh white gloss on matte stone Golem)
+    if tier != 8:
+        draw_curved_specular(patch, cx, cy, rx, ry, r)
+    else:
+        # Soft stone sheen dot on Golem's upper-left bevel
+        patch.fill_rect(cx - 12, cy - 12, 3, 2, WHITE)
+        patch.set(cx - 13, cy - 10, GOLEM_LIGHT)
+
+    # 4. Crisp Silhouette Accessories (auto-outlined uniformly in Step 5!)
+    if tier == 2:
+        # Moss Slime: curved adorable 2-leaf clover sprout nestled on top!
+        top_y = cy - int(ry)
+        patch.fill_rect(cx, top_y - 2, 1, 3, MOSS_DARK)
+        # Left tilted leaf
+        patch.fill_rect(cx - 4, top_y - 4, 3, 2, MOSS_LIGHT)
+        patch.fill_rect(cx - 3, top_y - 3, 3, 2, MOSS_MID)
+        patch.set(cx - 4, top_y - 4, MOSS_LIGHT)
+        # Right tilted leaf
+        patch.fill_rect(cx + 1, top_y - 3, 3, 2, MOSS_MID)
+        patch.fill_rect(cx + 2, top_y - 4, 3, 2, MOSS_LIGHT)
+    elif tier == 3:
+        # Amber Slime: cute little rounded honey-drop curl on top!
+        top_y = cy - int(ry)
+        patch.fill_rect(cx - 2, top_y - 2, 5, 3, AMBER_MID)
+        patch.fill_rect(cx - 1, top_y - 3, 3, 2, AMBER_LIGHT)
+        patch.set(cx + 1, top_y - 4, AMBER_LIGHT)
+    elif tier == 4:
+        # Ruby Flame Slime: lively, gently swaying fiery jelly flame tuft!
+        top_y = cy - int(ry)
+        flame_pat = [
+            ".....g...",
+            "....lgl..",
+            "...lggm..",
+            ".m.lggmm.",
+            "mlmgggmmm",
+            ".mmmmmmm.",
+        ]
+        patch.draw_pattern(
+            cx - 4,
+            top_y - 5,
+            flame_pat,
+            {"g": GOLD_HI, "l": RUBY_LIGHT, "m": RUBY_MID},
+        )
+    elif tier == 5:
+        # Amethyst Crystal Slime: firmly attached faceted crystal ears at upper 45° corners!
+        left_ear = [
+            ".l....",
+            ".ll...",
+            "llml..",
+            "lmmmd.",
+            "lmmddd",
+            ".mmddd",
+        ]
+        patch.draw_pattern(
+            cx - 12,
+            cy - 13,
+            left_ear,
+            {"l": VOID_LIGHT, "m": VOID_MID, "d": VOID_DARK},
+        )
+        right_ear = [
+            "....l.",
+            "...ll.",
+            "..lmll",
+            ".dmmml",
+            "dddmml",
+            "dddmm.",
+        ]
+        patch.draw_pattern(
+            cx + 7,
+            cy - 13,
+            right_ear,
+            {"l": VOID_LIGHT, "m": VOID_MID, "d": VOID_DARK},
+        )
+    elif tier == 6:
+        # Spectral Frost Wisp: single graceful curling spirit-flame crest!
+        top_y = cy - int(ry)
+        wisp_curl = [
+            "......ll..",
+            ".....lwml.",
+            "....lwwm..",
+            "...lwwm...",
+            "..lwwmm...",
+            ".lwwmmm...",
+            ".lmmmmmd..",
+            "..mmmmdd..",
+        ]
+        patch.draw_pattern(
+            cx - 4,
+            top_y - 7,
+            wisp_curl,
+            {"w": WHITE, "l": WISP_LIGHT, "m": WISP_MID, "d": WISP_DARK},
+        )
+    elif tier == 7:
+        # Elixir Potion Slime: sculpted glass flask neck, rim lip & warm wooden cork!
+        top_y = cy - int(ry)
+        # Cork stopper
+        patch.fill_rect(cx - 4, top_y - 9, 9, 5, BRASS_MID)
+        patch.fill_rect(cx - 3, top_y - 9, 5, 2, GOLD_HI)
+        patch.vline(cx + 4, top_y - 9, 5, BRASS_DARK)
+        patch.hline(cx - 4, top_y - 5, 9, BRASS_DARK)
+        # Flared glass bottle collar & neck
+        patch.fill_rect(cx - 7, top_y - 4, 15, 3, ELIXIR_LIGHT)
+        patch.hline(cx - 6, top_y - 4, 10, WHITE)
+        patch.hline(cx - 7, top_y - 2, 15, ELIXIR_MID)
+        patch.fill_rect(cx - 5, top_y - 1, 11, 3, ELIXIR_LIGHT)
+        patch.fill_rect(cx - 4, top_y - 1, 3, 2, WHITE)
+    elif tier == 8:
+        # Runic Golem Slime: twin glowing arcane cyan crystal clusters growing directly from shoulders!
+        cryst_l = [
+            "..w....",
+            ".wcl...",
+            ".wcld..",
+            "wclld..",
+            "cllddd.",
+            ".ldddd.",
+            "..dddd.",
+        ]
+        patch.draw_pattern(
+            cx - 19,
+            cy - 20,
+            cryst_l,
+            {"w": WHITE, "c": PIP_LIGHT, "l": PIP_MID, "d": PIP_DARK},
+        )
+        cryst_r = [
+            "....w..",
+            "...lcw.",
+            "..dlcw.",
+            "..dllcw",
+            ".dddllc",
+            ".ddddl.",
+            ".dddd..",
+        ]
+        patch.draw_pattern(
+            cx + 13,
+            cy - 20,
+            cryst_r,
+            {"w": WHITE, "c": PIP_LIGHT, "l": PIP_MID, "d": PIP_DARK},
+        )
+    elif tier == 9:
+        # Wyrm Dragon Slime: sturdy curved golden dragon horns anchored at upper 45° corners!
+        horn_l = [
+            "..w.....",
+            ".wgl....",
+            ".gglb...",
+            "..gglb..",
+            "...gglb.",
+            "...gglbb",
+            "....glbb",
+            "....bbbb",
+        ]
+        patch.draw_pattern(
+            cx - 22,
+            cy - 24,
+            horn_l,
+            {"w": WHITE, "g": AMBER_LIGHT, "l": GOLD_HI, "b": BRASS_MID},
+        )
+        horn_r = [
+            ".....w..",
+            "....lgw.",
+            "...blgg.",
+            "..blgg..",
+            ".blgg...",
+            "bblgg...",
+            "bblg....",
+            "bbbb....",
+        ]
+        patch.draw_pattern(
+            cx + 15,
+            cy - 24,
+            horn_r,
+            {"w": WHITE, "g": AMBER_LIGHT, "l": GOLD_HI, "b": BRASS_MID},
+        )
+    elif tier == 10:
+        # King Slime: magnificent 5-spire jeweled golden royal crown nestled on his brow!
+        # Fits strictly within y = 1..12 so the 1px INK_DARK outline lands at y = 0..13!
+        crown_pat = [
+            ".........w.........",
+            "..w.....wgw.....w..",
+            ".wgw...wgggb...wgw.",
+            ".gggb..ggggb..bggg.",
+            ".ggggbrgggggrbgggg.",
+            ".ggggggggggggggggb.",
+            ".ggrggwggmggwgggrb.",
+            ".ggggggggggggggggb.",
+            ".bbbbbbbbbbbbbbbbb.",
+        ]
+        patch.draw_pattern(
+            cx - 9,
+            1,
+            crown_pat,
+            {
+                "w": WHITE,
+                "g": GOLD_HI,
+                "b": BRASS_MID,
+                "r": EMBER_RED,
+                "m": SLIME_MINT,
+            },
+        )
+
+    # 5. Crisp 1px Uniform INK_DARK Pixel-Art Auto-Outline around body + accessories!
+    apply_pixel_outline(patch, INK_DARK)
+
+    # Clean internal separation lines where accessories sit in front of the slime dome
+    if tier == 7:
+        top_y = cy - int(ry)
+        patch.hline(cx - 4, top_y - 5, 9, INK_DARK)
+        patch.hline(cx - 5, top_y + 1, 11, INK_DARK)
+    elif tier == 10:
+        patch.hline(cx - 8, 10, 17, INK_DARK)
+
+    # 6. Expressive Proportional RPG Slime Face!
+    face_y = cy + (
+        0
+        if r <= 7
+        else (
+            1
+            if r <= 15
+            else (3 if tier == 7 else (4 if tier == 8 else (2 if tier == 9 else 3)))
+        )
     )
+    draw_slime_face(patch, cx, face_y, r, tier, hi)
+
+    # Blit finished sprite frame into the sprite sheet
+    for py in range(size):
+        for px in range(size):
+            col = patch.get(px, py)
+            if col[3] > 0:
+                c.set(ox + px, oy + py, col)
 
 
 def build_slime_sheets() -> Tuple[Canvas, Canvas, Canvas]:
