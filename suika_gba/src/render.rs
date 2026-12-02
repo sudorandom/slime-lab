@@ -5,7 +5,7 @@
 //! compared to affine sprites, with zero distracting spin!).
 
 use agb::display::{
-    object::Object,
+    object::{Object, SpriteVram},
     tile_data::TileData,
     tiled::{RegularBackground, RegularBackgroundSize, TileFormat, TileSetting},
     GraphicsFrame, Priority,
@@ -115,6 +115,15 @@ impl CachedBg {
             .set_tile((x, y), &backgrounds::BG_TILES.tiles, TileSetting::BLANK);
     }
 
+    #[inline]
+    fn write_cell(&mut self, x: i32, y: i32, encoded: u16) {
+        if encoded == TILE_BLANK {
+            self.clear_tile(x, y);
+        } else {
+            self.set_tile(x, y, encoded as usize);
+        }
+    }
+
     fn clear_all(&mut self) {
         for y in 0..SCREEN_TILES_H {
             for x in 0..SCREEN_TILES_W {
@@ -129,15 +138,30 @@ pub struct Renderer {
     pub bg_jar: CachedBg,
     pub bg_ui: CachedBg,
     pub bg_overlay: CachedBg,
+    /// Pre-loaded OBJ VRAM handles so per-frame sprite submission skips all HashMap lookups.
+    slime_vram: [SpriteVram; NUM_TIERS],
+    hat_vram: [SpriteVram; 2],
+    fx_vram: [SpriteVram; 8],
+    badge_vram: [SpriteVram; 6],
 }
 
 impl Renderer {
     pub fn new() -> Self {
+        let slime_vram =
+            core::array::from_fn(|t| SpriteVram::from(tile_ids::fruit_sprite(t as u8).0));
+        let hat_vram = core::array::from_fn(|i| SpriteVram::from(sprites::SPR_CLOUD.sprite(i)));
+        let fx_vram = core::array::from_fn(|i| SpriteVram::from(sprites::SPR_FX.sprite(i)));
+        let badge_vram = core::array::from_fn(|i| SpriteVram::from(sprites::SPR_BADGES.sprite(i)));
+
         Self {
             bg_back: CachedBg::new(Priority::P3),
             bg_jar: CachedBg::new(Priority::P2),
             bg_ui: CachedBg::new(Priority::P1),
             bg_overlay: CachedBg::new(Priority::P0),
+            slime_vram,
+            hat_vram,
+            fx_vram,
+            badge_vram,
         }
     }
 
@@ -407,18 +431,28 @@ impl Renderer {
         let (sx, sy) = fx.shake_offset();
         self.bg_jar.set_scroll_pos((sx, sy));
 
-        for x in 0..19 {
-            self.bg_ui.clear_tile(x, 0);
-        }
+        // Single-pass top bar write (zero VRAM tilemap churn on unchanged frames!).
+        let mut top_row = [TILE_BLANK; 19];
         if track_toast_timer > 0 {
-            self.bg_ui.set_tile(1, 0, tile_ids::ICON_MUSIC_BG);
-            draw_text_dark(&mut self.bg_ui, 2, 0, bgm_toast_label(save));
+            top_row[1] = tile_ids::ICON_MUSIC_BG as u16;
+            for (i, &b) in bgm_toast_label(save).as_bytes().iter().enumerate() {
+                if 2 + i < top_row.len() {
+                    top_row[2 + i] = tile_ids::font_dark(b) as u16;
+                }
+            }
         } else if game.danger_timer > 0 {
             if (fx.tick / 10).is_multiple_of(2) {
-                draw_text_dark(&mut self.bg_ui, 3, 0, "! BOIL OVER !");
+                for (i, &b) in b"! BOIL OVER !".iter().enumerate() {
+                    top_row[3 + i] = tile_ids::font_dark(b) as u16;
+                }
             }
         } else {
-            draw_text_dark(&mut self.bg_ui, 2, 0, "SLIME LAB");
+            for (i, &b) in b"SLIME LAB".iter().enumerate() {
+                top_row[2 + i] = tile_ids::font_dark(b) as u16;
+            }
+        }
+        for (x, &cell) in top_row.iter().enumerate() {
+            self.bg_ui.write_cell(x as i32, 0, cell);
         }
 
         let danger_tile = if game.danger_timer > 0 {
@@ -469,27 +503,27 @@ impl Renderer {
         self.bg_ui
             .set_tile(SIDEBAR_X + 7, 16, tile_ids::ICON_SUIKA_CARD);
 
-        for x in (SIDEBAR_X + 1)..(SIDEBAR_X + SIDEBAR_W - 1) {
-            self.bg_ui.set_tile(x, 18, tile_ids::SOLID_CREAM_CARD);
-        }
+        // Single-pass row 18 write (zero VRAM churn when combo/kings unchanged!).
+        let mut bot_row = [tile_ids::SOLID_CREAM_CARD as u16; 8];
         if game.combo >= 2 && game.combo_timer > 0 {
-            draw_text_card(&mut self.bg_ui, SIDEBAR_X + 1, 18, "CHAIN");
-            self.bg_ui
-                .set_tile(SIDEBAR_X + 7, 18, tile_ids::font_card(b'X'));
-            let c_digit = b'0' + (game.combo.min(9) as u8);
-            self.bg_ui
-                .set_tile(SIDEBAR_X + 8, 18, tile_ids::font_card(c_digit));
+            for (i, &b) in b"CHAIN".iter().enumerate() {
+                bot_row[i] = tile_ids::font_card(b) as u16;
+            }
+            bot_row[6] = tile_ids::font_card(b'X') as u16;
+            bot_row[7] = tile_ids::font_card(b'0' + (game.combo.min(9) as u8)) as u16;
         } else {
+            bot_row[0] = tile_ids::ICON_SUIKA_CARD as u16;
+            bot_row[1] = tile_ids::font_soft(b'X') as u16;
+            let (digits, len) = format_u32_digits(game.crowns);
+            for (i, &ch) in digits.iter().enumerate().take(len) {
+                if 7 >= i {
+                    bot_row[7 - i] = tile_ids::font_card(ch) as u16;
+                }
+            }
+        }
+        for (i, &cell) in bot_row.iter().enumerate() {
             self.bg_ui
-                .set_tile(SIDEBAR_X + 1, 18, tile_ids::ICON_SUIKA_CARD);
-            draw_text_soft(&mut self.bg_ui, SIDEBAR_X + 2, 18, "x");
-            draw_u32_card_right(
-                &mut self.bg_ui,
-                SIDEBAR_X + 3,
-                SIDEBAR_X + 8,
-                18,
-                game.crowns,
-            );
+                .set_tile(SIDEBAR_X + 1 + i as i32, 18, cell as usize);
         }
     }
 
@@ -723,7 +757,7 @@ impl Renderer {
                 if !p.active {
                     continue;
                 }
-                let mut obj = Object::new(sprites::SPR_FX.sprite(p.sprite_frame()));
+                let mut obj = Object::new(self.fx_vram[p.sprite_frame()].clone());
                 obj.set_pos((p.x >> 8, p.y >> 8)).set_priority(Priority::P2);
                 obj.show(frame);
             }
@@ -734,7 +768,7 @@ impl Renderer {
 
         // 1. Celebratory Popup Badge
         if fx.badge.active && mode == ScreenMode::Playing {
-            let mut obj = Object::new(sprites::SPR_BADGES.sprite(fx.badge.frame_idx));
+            let mut obj = Object::new(self.badge_vram[fx.badge.frame_idx].clone());
             obj.set_pos((fx.badge.x, fx.badge.y_fp >> 8))
                 .set_priority(Priority::P1);
             obj.show(frame);
@@ -745,22 +779,23 @@ impl Renderer {
             if !p.active {
                 continue;
             }
-            let mut obj = Object::new(sprites::SPR_FX.sprite(p.sprite_frame()));
+            let mut obj = Object::new(self.fx_vram[p.sprite_frame()].clone());
             obj.set_pos((p.x >> 8, p.y >> 8)).set_priority(Priority::P1);
             obj.show(frame);
         }
 
-        // 3. Sidebar NEXT treat preview inside recessed linen well
+        // 3. Sidebar NEXT slime preview inside recessed crystal well
         if mode == ScreenMode::Playing || mode == ScreenMode::Paused {
-            let (next_spr, half) = tile_ids::fruit_sprite(game.next_tier);
-            let mut next_obj = Object::new(next_spr);
+            let next_idx = (game.next_tier as usize).min(NUM_TIERS - 1);
+            let half = tile_ids::fruit_sprite(game.next_tier).1;
+            let mut next_obj = Object::new(self.slime_vram[next_idx].clone());
             next_obj
                 .set_pos((NEXT_WELL_CENTER_X - half, NEXT_WELL_CENTER_Y - half))
                 .set_priority(Priority::P1);
             next_obj.show(frame);
         }
 
-        // 4. Smiling Cream-Puff Cloud + Held Treat + Vertical Dashed Aim Guide
+        // 4. Enchanted Wizard Hat + Held Slime + Vertical Dotted Aim Guide
         if mode == ScreenMode::Playing && !game.game_over {
             let drop_screen_x = JAR_PX_X + game.dropper_x_px();
             let cloud_frame = if fx.cloud_blink > 0 {
@@ -773,15 +808,16 @@ impl Renderer {
             } else {
                 6
             };
-            let mut cloud = Object::new(sprites::SPR_CLOUD.sprite(cloud_frame));
+            let mut cloud = Object::new(self.hat_vram[cloud_frame].clone());
             cloud
                 .set_pos((drop_screen_x - 16, hat_y))
                 .set_priority(Priority::P1);
             cloud.show(frame);
 
             if game.drop_cooldown == 0 {
-                let (held_spr, half) = tile_ids::fruit_sprite(game.current_tier);
-                let mut held = Object::new(held_spr);
+                let cur_idx = (game.current_tier as usize).min(NUM_TIERS - 1);
+                let half = tile_ids::fruit_sprite(game.current_tier).1;
+                let mut held = Object::new(self.slime_vram[cur_idx].clone());
                 held.set_pos((drop_screen_x - half, HELD_FRUIT_SCREEN_Y - half))
                     .set_priority(Priority::P1);
                 held.show(frame);
@@ -790,20 +826,21 @@ impl Renderer {
                 let start_y = HELD_FRUIT_SCREEN_Y + fruit_def(game.current_tier).radius_px + 2;
                 let mut y = start_y;
                 let mut segs = 0usize;
-                while y + 4 < land_y && segs < 14 {
-                    let mut dot = Object::new(sprites::SPR_FX.sprite(tile_ids::SPR_FX_AIM_DOT));
+                while y + 4 < land_y && segs < 10 {
+                    let mut dot = Object::new(self.fx_vram[tile_ids::SPR_FX_AIM_DOT].clone());
                     dot.set_pos((drop_screen_x - 4, y))
                         .set_priority(Priority::P2);
                     dot.show(frame);
-                    y += 8;
+                    y += 10;
                     segs += 1;
                 }
             }
         }
 
-        // 5. All Active Upright Bakery Treats (Fast Non-Affine Hardware Sprites!)
+        // 5. All Active Upright Slimes (Pre-cached VRAM handles, zero HashMap lookups!)
         for f in game.active_fruits() {
-            let (spr, half) = tile_ids::fruit_sprite(f.tier);
+            let idx = (f.tier as usize).min(NUM_TIERS - 1);
+            let half = tile_ids::fruit_sprite(f.tier).1;
             let pop_hop = if f.pop_timer > 5 {
                 2
             } else if f.pop_timer > 0 {
@@ -818,7 +855,7 @@ impl Renderer {
                 continue;
             }
 
-            let mut obj = Object::new(spr);
+            let mut obj = Object::new(self.slime_vram[idx].clone());
             obj.set_pos((px, py)).set_priority(Priority::P1);
             obj.show(frame);
         }
@@ -882,12 +919,6 @@ fn draw_scrim_outside(bg: &mut CachedBg, mx: i32, my: i32, mw: i32, mh: i32) {
 fn draw_text_dark(bg: &mut CachedBg, x: i32, y: i32, text: &str) {
     for (i, &b) in text.as_bytes().iter().enumerate() {
         bg.set_tile(x + i as i32, y, tile_ids::font_dark(b));
-    }
-}
-
-fn draw_text_card(bg: &mut CachedBg, x: i32, y: i32, text: &str) {
-    for (i, &b) in text.as_bytes().iter().enumerate() {
-        bg.set_tile(x + i as i32, y, tile_ids::font_card(b));
     }
 }
 

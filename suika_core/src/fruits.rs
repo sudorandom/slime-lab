@@ -182,6 +182,21 @@ pub const INV_DIST_Q4: [u16; MAX_DIST_Q4 + 1] = {
     lut
 };
 
+/// Max sum of two radii in whole pixels (`30 + 30 = 60`).
+pub const MAX_RSUM_PX: usize = 60;
+
+/// Precomputed reciprocal of `r_sum_q4 = r_sum_px * 16` (`65536 / (r_sum_px * 16)`),
+/// enabling 1-multiply Newton-Raphson distance approximation with ZERO `isqrt` loops!
+pub const INV_RSUM_Q4: [u16; MAX_RSUM_PX + 1] = {
+    let mut lut = [0u16; MAX_RSUM_PX + 1];
+    let mut r = 1usize;
+    while r <= MAX_RSUM_PX {
+        lut[r] = (65536 / (r * 16)) as u16;
+        r += 1;
+    }
+    lut
+};
+
 /// Fast integer square root for `u32` (floor(sqrt(n))), ARM7TDMI friendly (no FPU).
 #[inline]
 pub fn isqrt_u32(n: u32) -> u32 {

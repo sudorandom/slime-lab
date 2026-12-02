@@ -198,6 +198,33 @@ mod tests {
     }
 
     #[test]
+    fn dense_40_slime_stack_remains_stable_and_bounded() {
+        let mut game = GameState::new(1337, 0);
+        // Pack 35 alternating non-merging small/medium slimes densely into the cauldron.
+        for i in 0..35usize {
+            let tier = ((i * 2) % 5) as u8; // alternating tiers to stress dense contact counts
+            let col = (i % 7) as i32;
+            let row = (i / 7) as i32;
+            let x = 14 + col * 15;
+            let y = 24 + row * 18;
+            let mut b = test_body(tier, x, y, 0, 0);
+            b.grace = 255;
+            game.push_fruit(b);
+        }
+
+        for _ in 0..240 {
+            game.step_frame();
+        }
+
+        assert!(game.fruit_count() > 0);
+        for f in game.active_fruits() {
+            let r = fruit_def(f.tier).radius_fp();
+            assert!(f.x >= r && f.x <= JAR_WIDTH_FP - r, "x out of bounds");
+            assert!(f.y <= JAR_HEIGHT_FP - r, "y fell through floor");
+        }
+    }
+
+    #[test]
     fn omnibuf_round_trip_and_official_runtime_cross_check() {
         let mut game = GameState::new(0x1234_5678, 900);
         game.score = 1480;

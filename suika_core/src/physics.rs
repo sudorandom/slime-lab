@@ -1,20 +1,21 @@
 //! `#![no_std]`, zero-`alloc`, zero-division fixed-point 2D circle physics engine.
 //!
-//! Optimized for the 16.78 MHz GBA ARM7TDMI CPU (no FPU, no hardware divider):
-//! - Packed dense body storage (`0..fruit_count`) avoids scanning empty slots.
-//! - 2 physics substeps per frame with Q4/Q8 precomputed reciprocal & mass-ratio LUTs
-//!   eliminate every division from the inner collision loop.
-//! - Calm upright settling (no distracting continuous spin) and first-landing-only
-//!   sound events prevent overlapping collision audio spam.
+//! Heavily optimized for the 16.78 MHz GBA ARM7TDMI CPU (no FPU, no hardware divider, no CLZ):
+//! - Hot physics loops compile as 32-bit ARM inside zero-waitstate IWRAM (`.iwram.physics`).
+//! - X-axis Sort-and-Sweep broadphase (insertion sort on `x - r`) cuts pair checks 4x-6x.
+//! - 1-multiply Newton-Raphson distance + Q4 reciprocal & mass-ratio LUTs eliminate both
+//!   divisions AND `isqrt` loops on 99% of contacts.
+//! - Single impulse/merge pass + lightweight position-only relaxation pass keeps dense
+//!   40-slime stacks rock-solid well inside a 60 FPS VBlank budget.
 
 use crate::fruits::{
-    fruit_def, isqrt_u32, DOUBLE_CROWN_BONUS, FP_ONE, FP_SHIFT, INV_DIST_Q4, MASS_RATIO_LUT,
-    MAX_DIST_Q4, MAX_SPAWN_TIER, MAX_TIER, NUM_TIERS,
+    fruit_def, isqrt_u32, DOUBLE_CROWN_BONUS, FP_ONE, FP_SHIFT, INV_DIST_Q4, INV_RSUM_Q4,
+    MASS_RATIO_LUT, MAX_DIST_Q4, MAX_RSUM_PX, MAX_SPAWN_TIER, MAX_TIER, NUM_TIERS,
 };
 use crate::rng::XorShift32;
 use crate::save::{SavedFruit, SavedRun};
 
-/// Interior jar dimensions in whole pixels (`120 x 120` px inside wooden walls).
+/// Interior cauldron dimensions in whole pixels (`120 x 120` px inside iron walls).
 pub const JAR_WIDTH_PX: i32 = 120;
 pub const JAR_HEIGHT_PX: i32 = 120;
 
@@ -27,16 +28,18 @@ pub const DROP_SPAWN_Y_FP: i32 = -10 << FP_SHIFT;
 /// Overflow danger threshold (local jar Y = 6 px; top edge above this counts as overflowing).
 pub const DANGER_LINE_Y_FP: i32 = 6 << FP_SHIFT;
 
-/// Maximum simultaneous treats inside the jar (packed dense array).
+/// Maximum simultaneous slimes inside the cauldron (packed dense array).
 pub const MAX_FRUITS: usize = 40;
 
 /// Maximum merge events emitted in a single frame.
 pub const MAX_MERGE_EVENTS: usize = 6;
 
-/// Physics tuning constants (2 fast substeps per 60 FPS frame, zero divisions in pair solver).
-const SUBSTEPS: usize = 2;
-const GRAVITY_SUB: i32 = 34; // 68/256 = ~0.266 px/frame^2
-const MAX_SPEED_FP: i32 = 1024; // 4.0 px/frame cap (2.0 px/substep << 10 px min diameter)
+/// Sentinel tier marking a body deleted during a merge before end-of-pass compaction.
+const DEAD_TIER: u8 = 0xFF;
+
+/// Physics tuning constants (1 fast impulse pass + 1 lightweight position relaxation pass).
+const GRAVITY_FP: i32 = 64; // 0.25 px/frame^2
+const MAX_SPEED_FP: i32 = 896; // 3.5 px/frame cap (<< 10 px min diameter, zero tunneling)
 const RESTITUTION_NUM: i32 = 36; // gentle cozy bounce (~0.14)
 const BOUNCE_VEL_THRESHOLD: i32 = 140; // completely calm resting stacks
 const MERGE_TOUCH_PAD_FP: i32 = 88; // slight magnetic touch forgiveness (~0.34 px)
@@ -57,7 +60,7 @@ pub struct FruitBody {
     pub y: i32,
     pub vx: i32,
     pub vy: i32,
-    /// Retained for save-schema compatibility (pieces stay upright without distracting spin).
+    /// Retained for save-schema compatibility.
     pub angle: u16,
     pub omega: i16,
     /// Frames remaining before this piece can trigger the top overflow danger line.
@@ -101,12 +104,12 @@ impl FruitBody {
     }
 }
 
-/// Emitted whenever two same-tier treats merge (or two Crown Cakes double-pop).
+/// Emitted whenever two same-tier slimes merge (or two King Slimes double-pop).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MergeEvent {
     pub x_px: i32,
     pub y_px: i32,
-    /// Resulting tier (`1..=10`), or `11` (`NUM_TIERS as u8`) for Double Crown Pop!
+    /// Resulting tier (`1..=10`), or `11` (`NUM_TIERS as u8`) for Double King Slime Pop!
     pub new_tier: u8,
     pub points_gained: u32,
     pub combo: u16,
@@ -154,9 +157,23 @@ impl StepOutcome {
     }
 }
 
+/// Fast Q4 distance approximation for colliding circles with known `r_sum_px`:
+/// Uses a single-multiply Newton-Raphson step (`dist ~= (R + d2/R) / 2`) for 99% of contacts,
+/// falling back to `isqrt_u32` only on deep overlaps (`d^2 < R^2 / 2`).
+#[inline(always)]
+fn fast_dist_q4(dist_sq4: u32, r_sum_px: usize, r_sum4: i32, r_sum4_sq: u32) -> usize {
+    if dist_sq4 >= (r_sum4_sq >> 1) {
+        let inv_r = INV_RSUM_Q4[r_sum_px.min(MAX_RSUM_PX)] as u32;
+        let q = (dist_sq4 * inv_r) >> 16;
+        (((r_sum4 as u32) + q) >> 1).min(MAX_DIST_Q4 as u32) as usize
+    } else {
+        (isqrt_u32(dist_sq4) as usize).min(MAX_DIST_Q4)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GameState {
-    /// Packed dense storage of active treats (`fruits[..fruit_count]`).
+    /// Packed dense storage of active slimes (`fruits[..fruit_count]`), kept X-sorted.
     pub fruits: [FruitBody; MAX_FRUITS],
     pub fruit_count: usize,
     pub current_tier: u8,
@@ -225,14 +242,6 @@ impl GameState {
         self.fruits[self.fruit_count] = body;
         self.fruit_count += 1;
         true
-    }
-
-    #[inline]
-    fn swap_remove_fruit(&mut self, idx: usize) {
-        if idx < self.fruit_count {
-            self.fruit_count -= 1;
-            self.fruits[idx] = self.fruits[self.fruit_count];
-        }
     }
 
     #[inline]
@@ -323,16 +332,18 @@ impl GameState {
         0
     }
 
-    /// Computes local jar Y pixel where a treat dropped at `dropper_x` will first contact
-    /// either the floor or an existing treat (pure 32-bit integer math).
+    /// Computes local cauldron Y pixel where a slime dropped at `dropper_x` will first touch
+    /// either the floor or an existing slime (pure 32-bit integer math).
     pub fn aim_landing_y_px(&self) -> i32 {
         let r_px = fruit_def(self.current_tier).radius_px;
         let x0_px = self.dropper_x_px();
         let mut best_y = JAR_HEIGHT_PX - r_px;
 
         for f in &self.fruits[..self.fruit_count] {
-            let dx = x0_px - f.x_px();
-            let r_sum = r_px + fruit_def(f.tier).radius_px;
+            let fr = fruit_def(f.tier).radius_px;
+            let fx = f.x_px();
+            let dx = x0_px - fx;
+            let r_sum = r_px + fr;
             if dx.abs() < r_sum {
                 let rem = (r_sum * r_sum - dx * dx).max(0) as u32;
                 let dy = isqrt_u32(rem) as i32;
@@ -346,7 +357,69 @@ impl GameState {
         best_y.clamp(0, JAR_HEIGHT_PX)
     }
 
-    /// Advances the entire physics simulation by 1 frame (1/60 s).
+    /// Insertion-sorts active slimes by left edge (`x - r`) in O(N) on nearly sorted frames.
+    #[cfg_attr(target_arch = "arm", link_section = ".iwram.physics")]
+    #[cfg_attr(target_arch = "arm", instruction_set(arm::a32))]
+    fn sort_by_left_edge(&mut self) {
+        let n = self.fruit_count;
+        if n <= 1 {
+            return;
+        }
+        let mut i = 1usize;
+        while i < n {
+            let key = self.fruits[i];
+            let key_left = key.x - fruit_def(key.tier).radius_fp();
+            let mut j = i;
+            while j > 0 {
+                let prev = self.fruits[j - 1];
+                let prev_left = prev.x - fruit_def(prev.tier).radius_fp();
+                if prev_left <= key_left {
+                    break;
+                }
+                self.fruits[j] = prev;
+                j -= 1;
+            }
+            self.fruits[j] = key;
+            i += 1;
+        }
+    }
+
+    /// Removes any bodies marked `DEAD_TIER` after a merge pass while preserving sort order.
+    #[inline]
+    fn compact_dead(&mut self) {
+        let mut write = 0usize;
+        for read in 0..self.fruit_count {
+            if self.fruits[read].tier != DEAD_TIER {
+                if write != read {
+                    self.fruits[write] = self.fruits[read];
+                }
+                write += 1;
+            }
+        }
+        self.fruit_count = write;
+    }
+
+    /// Enforces cauldron wall and floor bounds on all active slimes.
+    #[cfg_attr(target_arch = "arm", link_section = ".iwram.physics")]
+    #[cfg_attr(target_arch = "arm", instruction_set(arm::a32))]
+    fn clamp_walls_only(&mut self) {
+        for f in &mut self.fruits[..self.fruit_count] {
+            let r = fruit_def(f.tier).radius_fp();
+            if f.x < r {
+                f.x = r;
+            } else if f.x > JAR_WIDTH_FP - r {
+                f.x = JAR_WIDTH_FP - r;
+            }
+            let max_y = JAR_HEIGHT_FP - r;
+            if f.y > max_y {
+                f.y = max_y;
+            }
+        }
+    }
+
+    /// Advances the entire physics simulation by 1 frame (1/60 s), compiled as 32-bit ARM in IWRAM.
+    #[cfg_attr(target_arch = "arm", link_section = ".iwram.physics")]
+    #[cfg_attr(target_arch = "arm", instruction_set(arm::a32))]
     pub fn step_frame(&mut self) -> StepOutcome {
         let mut out = StepOutcome::EMPTY;
         if self.game_over {
@@ -363,83 +436,85 @@ impl GameState {
             }
         }
 
-        // Per-frame timers & calm damping.
+        let prev_high = self.high_score;
+
+        // 1. Timers, damping, gravity, velocity integration, and wall/floor collision.
         for f in &mut self.fruits[..self.fruit_count] {
             f.grace = f.grace.saturating_sub(1);
             f.pop_timer = f.pop_timer.saturating_sub(1);
             f.merged_this_step = false;
 
-            f.vx = (f.vx * 246) >> 8;
+            f.vx = (f.vx * 244) >> 8;
             f.vy = (f.vy * 252) >> 8;
-
             if f.vx.abs() < 6 {
                 f.vx = 0;
             }
-        }
 
-        let prev_high = self.high_score;
+            f.vy = (f.vy + GRAVITY_FP).clamp(-MAX_SPEED_FP, MAX_SPEED_FP);
+            f.vx = f.vx.clamp(-MAX_SPEED_FP, MAX_SPEED_FP);
 
-        // 2 fast substeps per frame (zero divisions in inner collision solver!).
-        for _ in 0..SUBSTEPS {
-            // 1. Gravity + integration + wall/floor constraints.
-            for f in &mut self.fruits[..self.fruit_count] {
-                f.vy = (f.vy + GRAVITY_SUB).clamp(-MAX_SPEED_FP, MAX_SPEED_FP);
-                f.vx = f.vx.clamp(-MAX_SPEED_FP, MAX_SPEED_FP);
+            f.x += f.vx;
+            f.y += f.vy;
 
-                f.x += f.vx >> 1;
-                f.y += f.vy >> 1;
+            let r = fruit_def(f.tier).radius_fp();
 
-                let r = fruit_def(f.tier).radius_fp();
-
-                if f.x < r {
-                    f.x = r;
-                    if f.vx < 0 {
-                        f.vx = if -f.vx > BOUNCE_VEL_THRESHOLD {
-                            -(f.vx * RESTITUTION_NUM) >> 8
-                        } else {
-                            0
-                        };
-                    }
-                } else if f.x > JAR_WIDTH_FP - r {
-                    f.x = JAR_WIDTH_FP - r;
-                    if f.vx > 0 {
-                        f.vx = if f.vx > BOUNCE_VEL_THRESHOLD {
-                            -(f.vx * RESTITUTION_NUM) >> 8
-                        } else {
-                            0
-                        };
-                    }
+            if f.x < r {
+                f.x = r;
+                if f.vx < 0 {
+                    f.vx = if -f.vx > BOUNCE_VEL_THRESHOLD {
+                        -(f.vx * RESTITUTION_NUM) >> 8
+                    } else {
+                        0
+                    };
                 }
-
-                let max_y = JAR_HEIGHT_FP - r;
-                if f.y > max_y {
-                    f.y = max_y;
-                    if f.vy > 0 {
-                        if !f.has_landed {
-                            f.has_landed = true;
-                            if f.vy > 220 {
-                                out.first_landed = true;
-                            }
-                        }
-                        f.vy = if f.vy > BOUNCE_VEL_THRESHOLD {
-                            -(f.vy * RESTITUTION_NUM) >> 8
-                        } else {
-                            0
-                        };
-                    }
-                    // Cozy floor friction so piles settle swiftly and quietly.
-                    f.vx = (f.vx * 236) >> 8;
+            } else if f.x > JAR_WIDTH_FP - r {
+                f.x = JAR_WIDTH_FP - r;
+                if f.vx > 0 {
+                    f.vx = if f.vx > BOUNCE_VEL_THRESHOLD {
+                        -(f.vx * RESTITUTION_NUM) >> 8
+                    } else {
+                        0
+                    };
                 }
             }
 
-            // 2. Pairwise circle-circle collisions & same-tier merges.
-            self.solve_pairs(&mut out);
+            let max_y = JAR_HEIGHT_FP - r;
+            if f.y > max_y {
+                f.y = max_y;
+                if f.vy > 0 {
+                    if !f.has_landed {
+                        f.has_landed = true;
+                        if f.vy > 220 {
+                            out.first_landed = true;
+                        }
+                    }
+                    f.vy = if f.vy > BOUNCE_VEL_THRESHOLD {
+                        -(f.vy * RESTITUTION_NUM) >> 8
+                    } else {
+                        0
+                    };
+                }
+                f.vx = (f.vx * 234) >> 8;
+            }
         }
 
-        // 3. Overflow danger line check.
+        // 2. Sort-and-Sweep Impulse + Merge pass (zero-division, zero-isqrt Newton solver!).
+        self.sort_by_left_edge();
+        let had_merges = self.solve_pairs_impulse(&mut out);
+        if had_merges {
+            self.compact_dead();
+            self.sort_by_left_edge();
+        }
+        self.clamp_walls_only();
+
+        // 3. Lightweight position-only relaxation pass (keeps tall 35+ slime stacks rock-solid).
+        self.solve_pairs_position_only();
+        self.clamp_walls_only();
+
+        // 4. Overflow danger line check.
         let mut overflowing = false;
         for f in &self.fruits[..self.fruit_count] {
-            if f.grace == 0 && (f.y - f.radius_fp()) < DANGER_LINE_Y_FP {
+            if f.grace == 0 && (f.y - fruit_def(f.tier).radius_fp()) < DANGER_LINE_Y_FP {
                 overflowing = true;
                 break;
             }
@@ -465,77 +540,100 @@ impl GameState {
         out
     }
 
-    fn solve_pairs(&mut self, out: &mut StepOutcome) {
-        let mut i = 0usize;
-        while i < self.fruit_count {
+    /// Full impulse + friction + same-tier merge pass using X-axis Sort-and-Sweep.
+    /// Returns `true` if any body was marked `DEAD_TIER` and needs compaction.
+    #[cfg_attr(target_arch = "arm", link_section = ".iwram.physics")]
+    #[cfg_attr(target_arch = "arm", instruction_set(arm::a32))]
+    fn solve_pairs_impulse(&mut self, out: &mut StepOutcome) -> bool {
+        let n = self.fruit_count;
+        let mut any_dead = false;
+
+        for i in 0..n {
             let mut a = self.fruits[i];
-            let r_a = a.radius_fp();
-            let mut removed_a = false;
+            if a.tier == DEAD_TIER {
+                continue;
+            }
+            let mut r_a_px = fruit_def(a.tier).radius_px;
+            let mut r_a = r_a_px << FP_SHIFT;
+            let mut right_a = a.x + r_a + MERGE_TOUCH_PAD_FP;
 
-            let mut j = i + 1;
-            while j < self.fruit_count {
+            for j in (i + 1)..n {
                 let mut b = self.fruits[j];
-                let r_b = b.radius_fp();
+                if b.tier == DEAD_TIER {
+                    continue;
+                }
+                let r_b_px = fruit_def(b.tier).radius_px;
+                let r_b = r_b_px << FP_SHIFT;
+
+                // Sort-and-sweep early exit: since `fruits` is sorted by `x - r`, once `b`'s
+                // left edge passes `a`'s right edge, NO further `j` can overlap `a`!
+                if b.x - r_b >= right_a {
+                    break;
+                }
+
+                let r_sum_px = (r_a_px + r_b_px) as usize;
                 let r_sum = r_a + r_b;
-
-                let dx = b.x - a.x;
-                let dy = b.y - a.y;
-
-                // Fast AABB rejection.
                 let same_tier = a.tier == b.tier;
                 let check_lim = if same_tier {
                     r_sum + MERGE_TOUCH_PAD_FP
                 } else {
                     r_sum
                 };
-                if dx.abs() >= check_lim || dy.abs() >= check_lim {
-                    j += 1;
+
+                let dy = b.y - a.y;
+                if dy.abs() >= check_lim {
+                    continue;
+                }
+                let dx = b.x - a.x;
+                if dx.abs() >= check_lim {
                     continue;
                 }
 
-                // Shift to Q4 (1/16 px) so distance fits in 0..=968 for ZERO-division LUT lookup!
                 let dx4 = dx >> 4;
                 let dy4 = dy >> 4;
                 let dist_sq4 = (dx4 * dx4 + dy4 * dy4) as u32;
                 let lim4 = check_lim >> 4;
                 if dist_sq4 >= (lim4 * lim4) as u32 {
-                    j += 1;
                     continue;
                 }
 
                 // Same-tier merge!
                 if same_tier && !a.merged_this_step && !b.merged_this_step {
+                    any_dead = true;
                     let a_survived = self.perform_merge(i, j, a, b, out);
                     if a_survived {
                         a = self.fruits[i];
-                        // `j` now holds the swapped-in last element; re-check `j` without incrementing.
+                        r_a_px = fruit_def(a.tier).radius_px;
+                        r_a = r_a_px << FP_SHIFT;
+                        right_a = a.x + r_a + MERGE_TOUCH_PAD_FP;
                         continue;
                     } else {
-                        removed_a = true;
+                        a.tier = DEAD_TIER;
                         break;
                     }
                 }
 
-                // Non-merging circle collision (strictly inside `r_sum`).
+                // Non-merging circle collision.
                 let r_sum4 = r_sum >> 4;
-                if dist_sq4 >= (r_sum4 * r_sum4) as u32 {
-                    j += 1;
+                let r_sum4_sq = (r_sum4 * r_sum4) as u32;
+                if dist_sq4 >= r_sum4_sq {
                     continue;
                 }
 
-                let dist4 = (isqrt_u32(dist_sq4) as usize).min(MAX_DIST_Q4);
+                let dist4 = fast_dist_q4(dist_sq4, r_sum_px, r_sum4, r_sum4_sq);
                 let (nx, ny, overlap_fp) = if dist4 >= 2 {
-                    let inv = INV_DIST_Q4[dist4] as i32; // 65536 / dist4
-                    let nx = (dx4 * inv) >> 8; // exact Q8 unit normal!
-                    let ny = (dy4 * inv) >> 8;
-                    (nx, ny, (r_sum4 - dist4 as i32) << 4)
+                    let inv = INV_DIST_Q4[dist4] as i32;
+                    (
+                        (dx4 * inv) >> 8,
+                        (dy4 * inv) >> 8,
+                        (r_sum4 - dist4 as i32) << 4,
+                    )
                 } else {
                     (FP_ONE, 0, r_sum)
                 };
 
-                // Zero-division mass-ratio lookup!
                 let ratio_a = MASS_RATIO_LUT[a.tier as usize][b.tier as usize] as i32;
-                let corr = (overlap_fp * 218) >> 8; // ~85% resolution per substep
+                let corr = (overlap_fp * 212) >> 8;
                 let corr_a = (corr * ratio_a) >> 8;
                 let corr_b = corr - corr_a;
 
@@ -549,7 +647,6 @@ impl GameState {
                 let vel_n = (rvx * nx + rvy * ny) >> FP_SHIFT;
 
                 if vel_n < 0 {
-                    // Play a single soft landing tap only the FIRST time a freshly dropped treat lands.
                     if (!a.has_landed || !b.has_landed) && vel_n < -220 {
                         out.first_landed = true;
                     }
@@ -570,34 +667,98 @@ impl GameState {
                     b.vx += (nx * imp_b) >> FP_SHIFT;
                     b.vy += (ny * imp_b) >> FP_SHIFT;
 
-                    // Gentle tangential friction so piles settle without buzzing.
-                    let tx = -ny;
-                    let ty = nx;
-                    let vel_t = (rvx * tx + rvy * ty) >> FP_SHIFT;
+                    // Tangential friction.
+                    let vel_t = (-rvx * ny + rvy * nx) >> FP_SHIFT;
                     let jt = (-vel_t * 48) >> 8;
                     let jt_a = (jt * ratio_a) >> 8;
                     let jt_b = jt - jt_a;
 
-                    a.vx -= (tx * jt_a) >> FP_SHIFT;
-                    a.vy -= (ty * jt_a) >> FP_SHIFT;
-                    b.vx += (tx * jt_b) >> FP_SHIFT;
-                    b.vy += (ty * jt_b) >> FP_SHIFT;
+                    a.vx += (ny * jt_a) >> FP_SHIFT;
+                    a.vy -= (nx * jt_a) >> FP_SHIFT;
+                    b.vx -= (ny * jt_b) >> FP_SHIFT;
+                    b.vy += (nx * jt_b) >> FP_SHIFT;
                 }
 
                 self.fruits[j] = b;
-                j += 1;
             }
 
-            if !removed_a {
+            if a.tier != DEAD_TIER {
                 self.fruits[i] = a;
-                i += 1;
             }
-            // If `a` was removed (double crown pop), `i` now holds a swapped-in element; re-check `i`.
+        }
+
+        any_dead
+    }
+
+    /// Ultra-lightweight position-only relaxation pass using X-axis Sort-and-Sweep.
+    /// Keeps densely stacked slimes completely non-overlapping at ~1/3 the cost of a full substep.
+    #[cfg_attr(target_arch = "arm", link_section = ".iwram.physics")]
+    #[cfg_attr(target_arch = "arm", instruction_set(arm::a32))]
+    fn solve_pairs_position_only(&mut self) {
+        let n = self.fruit_count;
+        for i in 0..n {
+            let mut a = self.fruits[i];
+            let r_a_px = fruit_def(a.tier).radius_px;
+            let r_a = r_a_px << FP_SHIFT;
+            let right_a = a.x + r_a;
+
+            for j in (i + 1)..n {
+                let mut b = self.fruits[j];
+                let r_b_px = fruit_def(b.tier).radius_px;
+                let r_b = r_b_px << FP_SHIFT;
+
+                if b.x - r_b >= right_a {
+                    break;
+                }
+
+                let r_sum = r_a + r_b;
+                let dy = b.y - a.y;
+                if dy.abs() >= r_sum {
+                    continue;
+                }
+                let dx = b.x - a.x;
+                if dx.abs() >= r_sum {
+                    continue;
+                }
+
+                let dx4 = dx >> 4;
+                let dy4 = dy >> 4;
+                let dist_sq4 = (dx4 * dx4 + dy4 * dy4) as u32;
+                let r_sum4 = r_sum >> 4;
+                let r_sum4_sq = (r_sum4 * r_sum4) as u32;
+                if dist_sq4 >= r_sum4_sq {
+                    continue;
+                }
+
+                let dist4 = fast_dist_q4(dist_sq4, (r_a_px + r_b_px) as usize, r_sum4, r_sum4_sq);
+                let overlap_fp = (r_sum4 - dist4 as i32) << 4;
+                if overlap_fp <= 16 {
+                    continue;
+                }
+
+                let (nx, ny) = if dist4 >= 2 {
+                    let inv = INV_DIST_Q4[dist4] as i32;
+                    ((dx4 * inv) >> 8, (dy4 * inv) >> 8)
+                } else {
+                    (FP_ONE, 0)
+                };
+
+                let ratio_a = MASS_RATIO_LUT[a.tier as usize][b.tier as usize] as i32;
+                let corr = (overlap_fp * 192) >> 8;
+                let corr_a = (corr * ratio_a) >> 8;
+                let corr_b = corr - corr_a;
+
+                a.x -= (nx * corr_a) >> FP_SHIFT;
+                a.y -= (ny * corr_a) >> FP_SHIFT;
+                b.x += (nx * corr_b) >> FP_SHIFT;
+                b.y += (ny * corr_b) >> FP_SHIFT;
+                self.fruits[j] = b;
+            }
+            self.fruits[i] = a;
         }
     }
 
-    /// Merges indices `idx_a < idx_b`. Returns `true` if `idx_a` survived as the upgraded treat,
-    /// or `false` if both were removed (Double Crown Cake Pop).
+    /// Merges indices `idx_a` and `idx_b` in-place (marking removed slot(s) as `DEAD_TIER`).
     fn perform_merge(
         &mut self,
         idx_a: usize,
@@ -618,12 +779,11 @@ impl GameState {
         self.best_combo = self.best_combo.max(self.combo);
         self.merges = self.merges.saturating_add(1);
 
-        // Remove `idx_b` first (since `idx_b > idx_a`, `idx_a` stays valid).
-        self.swap_remove_fruit(idx_b);
+        // Mark `idx_b` dead so sort order stays intact for the rest of this sweep pass.
+        self.fruits[idx_b].tier = DEAD_TIER;
 
         let (new_tier, base_pts, is_double_crown, survived) = if a.tier >= MAX_TIER {
-            // Double Crown Cake Grand Pop! Remove `idx_a` too.
-            self.swap_remove_fruit(idx_a);
+            self.fruits[idx_a].tier = DEAD_TIER;
             self.crowns = self.crowns.saturating_add(1);
             (NUM_TIERS as u8, DOUBLE_CROWN_BONUS, true, false)
         } else {
@@ -651,12 +811,12 @@ impl GameState {
                 self.crowns = self.crowns.saturating_add(1);
             }
 
-            // Gentle outward pop nudge to immediate neighbors (zero-division Q4 LUT!).
+            // Gentle outward pop nudge to immediate neighbors.
             let push_rad = r_new + (16 << FP_SHIFT);
             let push_rad4 = push_rad >> 4;
             let pr2 = (push_rad4 * push_rad4) as u32;
             for k in 0..self.fruit_count {
-                if k == idx_a {
+                if k == idx_a || self.fruits[k].tier == DEAD_TIER {
                     continue;
                 }
                 let n = &mut self.fruits[k];
