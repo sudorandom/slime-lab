@@ -840,8 +840,8 @@ impl GameState {
             let r_a = r_a_px << FP_SHIFT;
             let right_a = a.x + r_a;
 
-            for j in (i + 1)..n {
-                let mut b = self.fruits[j];
+            for b_slot in &mut self.fruits[(i + 1)..n] {
+                let mut b = *b_slot;
                 let r_b_px = fruit_def(b.tier).radius_px;
                 let r_b = r_b_px << FP_SHIFT;
 
@@ -901,7 +901,7 @@ impl GameState {
                 a.y -= (ny * corr_a) >> FP_SHIFT;
                 b.x += (nx * corr_b) >> FP_SHIFT;
                 b.y += (ny * corr_b) >> FP_SHIFT;
-                self.fruits[j] = b;
+                *b_slot = b;
             }
             self.fruits[i] = a;
         }
