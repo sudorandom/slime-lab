@@ -31,8 +31,8 @@ pub const JAR_TILE_Y: i32 = 4;
 pub const JAR_PX_X: i32 = JAR_TILE_X * 8; // 16
 pub const JAR_PX_Y: i32 = JAR_TILE_Y * 8; // 32
 
-/// Screen Y center of the held treat waiting in the cream cloud above the jar.
-pub const HELD_FRUIT_SCREEN_Y: i32 = JAR_PX_Y - 12; // 20
+/// Screen Y center of the held slime waiting beneath the wizard hat above the cauldron.
+pub const HELD_FRUIT_SCREEN_Y: i32 = JAR_PX_Y - 10; // 22
 
 /// Right sidebar origin (`10` tiles = `80` px wide, `x = 19..=28`).
 const SIDEBAR_X: i32 = 19;
@@ -768,9 +768,14 @@ impl Renderer {
             } else {
                 tile_ids::SPR_CLOUD_IDLE
             };
+            let hat_y = if game.drop_cooldown == 0 {
+                (HELD_FRUIT_SCREEN_Y - fruit_def(game.current_tier).radius_px - 10).clamp(2, 8)
+            } else {
+                6
+            };
             let mut cloud = Object::new(sprites::SPR_CLOUD.sprite(cloud_frame));
             cloud
-                .set_pos((drop_screen_x - 16, 7))
+                .set_pos((drop_screen_x - 16, hat_y))
                 .set_priority(Priority::P1);
             cloud.show(frame);
 

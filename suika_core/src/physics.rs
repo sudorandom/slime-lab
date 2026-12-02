@@ -21,8 +21,8 @@ pub const JAR_HEIGHT_PX: i32 = 120;
 pub const JAR_WIDTH_FP: i32 = JAR_WIDTH_PX << FP_SHIFT;
 pub const JAR_HEIGHT_FP: i32 = JAR_HEIGHT_PX << FP_SHIFT;
 
-/// Dropper spawn height above the jar rim (local jar Y = -12 px -> screen Y = 20 px).
-pub const DROP_SPAWN_Y_FP: i32 = -12 << FP_SHIFT;
+/// Dropper spawn height above the cauldron rim (local Y = -10 px -> screen Y = 22 px).
+pub const DROP_SPAWN_Y_FP: i32 = -10 << FP_SHIFT;
 
 /// Overflow danger threshold (local jar Y = 6 px; top edge above this counts as overflowing).
 pub const DANGER_LINE_Y_FP: i32 = 6 << FP_SHIFT;
