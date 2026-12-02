@@ -40,9 +40,15 @@ const DEAD_TIER: u8 = 0xFF;
 /// Physics tuning constants (1 fast impulse pass + 1 lightweight position relaxation pass).
 const GRAVITY_FP: i32 = 64; // 0.25 px/frame^2
 const MAX_SPEED_FP: i32 = 896; // 3.5 px/frame cap (<< 10 px min diameter, zero tunneling)
-const RESTITUTION_NUM: i32 = 36; // gentle cozy bounce (~0.14)
-const BOUNCE_VEL_THRESHOLD: i32 = 140; // completely calm resting stacks
+const RESTITUTION_NUM: i32 = 24; // soft cushioned bounce (~0.09)
+const BOUNCE_VEL_THRESHOLD: i32 = 220; // quiet settling without chatter
 const MERGE_TOUCH_PAD_FP: i32 = 88; // slight magnetic touch forgiveness (~0.34 px)
+/// Tiny overlap tolerance (~0.12 px) so resting circles stop fighting over sub-pixel scraps.
+const PENETRATION_SLOP_FP: i32 = 30;
+/// Consecutive calm frames required before a supported slime enters zero-jitter sleep.
+const SLEEP_THRESHOLD_FRAMES: u8 = 10;
+/// Sub-pixel hysteresis deadband (~0.625 px) preventing +/-1px boundary flicker while settling.
+const RENDER_HYSTERESIS_FP: i32 = 160;
 
 pub const DROP_COOLDOWN_FRAMES: u8 = 22;
 pub const SPAWN_GRACE_FRAMES: u8 = 55;
@@ -60,6 +66,12 @@ pub struct FruitBody {
     pub y: i32,
     pub vx: i32,
     pub vy: i32,
+    /// Hysteresis-filtered screen pixel coords (prevents +/-1px sub-pixel flicker!).
+    pub render_x_px: i16,
+    pub render_y_px: i16,
+    /// Pre-step coordinates for accurate sleep detection across sort-and-sweep reordering.
+    prev_x: i32,
+    prev_y: i32,
     /// Retained for save-schema compatibility.
     pub angle: u16,
     pub omega: i16,
@@ -69,6 +81,10 @@ pub struct FruitBody {
     pub pop_timer: u8,
     /// Tracks whether this dropped piece has already played its soft landing tap.
     pub has_landed: bool,
+    /// Consecutive calm frames while supported; >= `SLEEP_THRESHOLD_FRAMES` sleeps cleanly.
+    pub calm_frames: u8,
+    /// True when resting on the cauldron floor or on top of another slime.
+    pub supported: bool,
     /// Internal guard so a piece merges at most once per frame.
     pub(crate) merged_this_step: bool,
 }
@@ -80,13 +96,29 @@ impl FruitBody {
         y: 0,
         vx: 0,
         vy: 0,
+        render_x_px: 0,
+        render_y_px: 0,
+        prev_x: 0,
+        prev_y: 0,
         angle: 0,
         omega: 0,
         grace: 0,
         pop_timer: 0,
         has_landed: true,
+        calm_frames: 0,
+        supported: false,
         merged_this_step: false,
     };
+
+    #[inline]
+    pub fn is_sleeping(&self) -> bool {
+        self.supported && self.calm_frames >= SLEEP_THRESHOLD_FRAMES
+    }
+
+    #[inline]
+    pub fn wake(&mut self) {
+        self.calm_frames = 0;
+    }
 
     #[inline]
     pub fn radius_fp(&self) -> i32 {
@@ -94,13 +126,25 @@ impl FruitBody {
     }
 
     #[inline]
+    pub fn sync_render_pos(&mut self) {
+        let rx_fp = (self.render_x_px as i32) << FP_SHIFT;
+        let ry_fp = (self.render_y_px as i32) << FP_SHIFT;
+        if (self.x - rx_fp).abs() >= RENDER_HYSTERESIS_FP {
+            self.render_x_px = ((self.x + (FP_ONE >> 1)) >> FP_SHIFT) as i16;
+        }
+        if (self.y - ry_fp).abs() >= RENDER_HYSTERESIS_FP {
+            self.render_y_px = ((self.y + (FP_ONE >> 1)) >> FP_SHIFT) as i16;
+        }
+    }
+
+    #[inline]
     pub fn x_px(&self) -> i32 {
-        (self.x + (FP_ONE >> 1)) >> FP_SHIFT
+        self.render_x_px as i32
     }
 
     #[inline]
     pub fn y_px(&self) -> i32 {
-        (self.y + (FP_ONE >> 1)) >> FP_SHIFT
+        self.render_y_px as i32
     }
 }
 
@@ -289,11 +333,17 @@ impl GameState {
             y: DROP_SPAWN_Y_FP,
             vx: 0,
             vy: 64,
+            render_x_px: ((spawn_x + (FP_ONE >> 1)) >> FP_SHIFT) as i16,
+            render_y_px: ((DROP_SPAWN_Y_FP + (FP_ONE >> 1)) >> FP_SHIFT) as i16,
+            prev_x: spawn_x,
+            prev_y: DROP_SPAWN_Y_FP,
             angle: 0,
             omega: 0,
             grace: SPAWN_GRACE_FRAMES,
             pop_timer: 0,
             has_landed: false,
+            calm_frames: 0,
+            supported: false,
             merged_this_step: false,
         });
 
@@ -399,7 +449,7 @@ impl GameState {
         self.fruit_count = write;
     }
 
-    /// Enforces cauldron wall and floor bounds on all active slimes.
+    /// Enforces cauldron wall and floor bounds (zeroing downward floor velocity to kill stack bounce).
     #[cfg_attr(target_arch = "arm", link_section = ".iwram.physics")]
     #[cfg_attr(target_arch = "arm", instruction_set(arm::a32))]
     fn clamp_walls_only(&mut self) {
@@ -407,13 +457,33 @@ impl GameState {
             let r = fruit_def(f.tier).radius_fp();
             if f.x < r {
                 f.x = r;
+                if f.vx < 0 {
+                    f.vx = 0;
+                }
             } else if f.x > JAR_WIDTH_FP - r {
                 f.x = JAR_WIDTH_FP - r;
+                if f.vx > 0 {
+                    f.vx = 0;
+                }
             }
             let max_y = JAR_HEIGHT_FP - r;
+            if f.y >= max_y - 24 {
+                f.supported = true;
+            }
             if f.y > max_y {
                 f.y = max_y;
+                if f.vy > 0 {
+                    f.vy = 0;
+                }
             }
+        }
+    }
+
+    /// Wakes all slimes (called on any merge so slimes above removed bodies fall naturally).
+    #[inline]
+    fn wake_all(&mut self) {
+        for f in &mut self.fruits[..self.fruit_count] {
+            f.calm_frames = 0;
         }
     }
 
@@ -440,13 +510,23 @@ impl GameState {
 
         // 1. Timers, damping, gravity, velocity integration, and wall/floor collision.
         for f in &mut self.fruits[..self.fruit_count] {
+            f.prev_x = f.x;
+            f.prev_y = f.y;
             f.grace = f.grace.saturating_sub(1);
             f.pop_timer = f.pop_timer.saturating_sub(1);
             f.merged_this_step = false;
 
-            f.vx = (f.vx * 244) >> 8;
-            f.vy = (f.vy * 252) >> 8;
-            if f.vx.abs() < 6 {
+            if f.is_sleeping() {
+                f.vx = 0;
+                f.vy = 0;
+                continue;
+            }
+
+            f.supported = false;
+
+            f.vx = (f.vx * 238) >> 8;
+            f.vy = (f.vy * 250) >> 8;
+            if f.vx.abs() < 10 {
                 f.vx = 0;
             }
 
@@ -479,6 +559,9 @@ impl GameState {
             }
 
             let max_y = JAR_HEIGHT_FP - r;
+            if f.y >= max_y - 16 {
+                f.supported = true;
+            }
             if f.y > max_y {
                 f.y = max_y;
                 if f.vy > 0 {
@@ -494,29 +577,48 @@ impl GameState {
                         0
                     };
                 }
-                f.vx = (f.vx * 234) >> 8;
+                f.vx = (f.vx * 220) >> 8;
             }
         }
 
-        // 2. Sort-and-Sweep Impulse + Merge pass (zero-division, zero-isqrt Newton solver!).
+        // 2. Sort-and-Sweep Impulse + Merge pass (skips sleeping-sleeping pairs!).
         self.sort_by_left_edge();
         let had_merges = self.solve_pairs_impulse(&mut out);
         if had_merges {
             self.compact_dead();
+            self.wake_all();
             self.sort_by_left_edge();
         }
         self.clamp_walls_only();
 
-        // 3. Lightweight position-only relaxation pass (keeps tall 35+ slime stacks rock-solid).
+        // 3. Lightweight position-only relaxation pass with penetration slop.
         self.solve_pairs_position_only();
         self.clamp_walls_only();
 
-        // 4. Overflow danger line check.
+        // 4. Update sleep timers, clamp micro-velocities, and hysteresis-filter render pixels.
         let mut overflowing = false;
-        for f in &self.fruits[..self.fruit_count] {
+        for f in &mut self.fruits[..self.fruit_count] {
+            if !had_merges {
+                let moved = (f.x - f.prev_x).abs() + (f.y - f.prev_y).abs();
+                if f.supported && moved < 112 && f.vx.abs() < 128 {
+                    f.calm_frames = f.calm_frames.saturating_add(1).min(SLEEP_THRESHOLD_FRAMES);
+                    if f.calm_frames >= 3 {
+                        // Drain residual stack & pinch-pocket vibration smoothly before sleep lock-in.
+                        f.vx = (f.vx * 128) >> 8;
+                        f.vy = (f.vy * 128) >> 8;
+                    }
+                    if f.is_sleeping() {
+                        f.vx = 0;
+                        f.vy = 0;
+                    }
+                } else {
+                    f.calm_frames = 0;
+                }
+            }
+            f.sync_render_pos();
+
             if f.grace == 0 && (f.y - fruit_def(f.tier).radius_fp()) < DANGER_LINE_Y_FP {
                 overflowing = true;
-                break;
             }
         }
 
@@ -571,14 +673,15 @@ impl GameState {
                     break;
                 }
 
+                // Skip resting sleeping-sleeping pairs unless same-tier (never miss a merge!).
+                let same_tier = a.tier == b.tier;
+                if a.is_sleeping() && b.is_sleeping() && !same_tier {
+                    continue;
+                }
+
                 let r_sum_px = (r_a_px + r_b_px) as usize;
                 let r_sum = r_a + r_b;
-                let same_tier = a.tier == b.tier;
-                let check_lim = if same_tier {
-                    r_sum + MERGE_TOUCH_PAD_FP
-                } else {
-                    r_sum
-                };
+                let check_lim = r_sum + MERGE_TOUCH_PAD_FP;
 
                 let dy = b.y - a.y;
                 if dy.abs() >= check_lim {
@@ -613,10 +716,19 @@ impl GameState {
                     }
                 }
 
-                // Non-merging circle collision.
+                // Non-merging circle collision (plus 1px vertical support detection so cleanly
+                // touching slimes at exact `dist == r_sum` stay marked `supported`!).
                 let r_sum4 = r_sum >> 4;
                 let r_sum4_sq = (r_sum4 * r_sum4) as u32;
                 if dist_sq4 >= r_sum4_sq {
+                    let touch4 = r_sum4 + 16;
+                    if dist_sq4 <= (touch4 * touch4) as u32 {
+                        if dy > (r_sum >> 2) {
+                            a.supported = true;
+                        } else if dy < -(r_sum >> 2) {
+                            self.fruits[j].supported = true;
+                        }
+                    }
                     continue;
                 }
 
@@ -632,19 +744,45 @@ impl GameState {
                     (FP_ONE, 0, r_sum)
                 };
 
-                let ratio_a = MASS_RATIO_LUT[a.tier as usize][b.tier as usize] as i32;
-                let corr = (overlap_fp * 212) >> 8;
-                let corr_a = (corr * ratio_a) >> 8;
-                let corr_b = corr - corr_a;
+                // Track vertical support (including slimes wedged in V-pockets) for zero-jitter sleep.
+                if ny > 48 {
+                    a.supported = true;
+                } else if ny < -48 {
+                    b.supported = true;
+                }
 
-                a.x -= (nx * corr_a) >> FP_SHIFT;
-                a.y -= (ny * corr_a) >> FP_SHIFT;
-                b.x += (nx * corr_b) >> FP_SHIFT;
-                b.y += (ny * corr_b) >> FP_SHIFT;
-
+                let excess = overlap_fp - PENETRATION_SLOP_FP;
                 let rvx = b.vx - a.vx;
                 let rvy = b.vy - a.vy;
                 let vel_n = (rvx * nx + rvy * ny) >> FP_SHIFT;
+
+                // Wake a sleeping slime ONLY on a real impact velocity (well above 1-frame gravity = 64),
+                // never from static resting weight or a pinched pocket!
+                if vel_n < -150 {
+                    a.wake();
+                    b.wake();
+                }
+
+                // Treat a sleeping body as static support (infinite mass) so resting stacks
+                // stop leaking downward impulse into already-settled rows!
+                let a_sleep = a.is_sleeping();
+                let b_sleep = b.is_sleeping();
+                let ratio_a = if a_sleep && !b_sleep {
+                    0
+                } else if b_sleep && !a_sleep {
+                    256
+                } else {
+                    MASS_RATIO_LUT[a.tier as usize][b.tier as usize] as i32
+                };
+                if excess > 0 {
+                    let corr = (excess * 156) >> 8;
+                    let corr_a = (corr * ratio_a) >> 8;
+                    let corr_b = corr - corr_a;
+                    a.x -= (nx * corr_a) >> FP_SHIFT;
+                    a.y -= (ny * corr_a) >> FP_SHIFT;
+                    b.x += (nx * corr_b) >> FP_SHIFT;
+                    b.y += (ny * corr_b) >> FP_SHIFT;
+                }
 
                 if vel_n < 0 {
                     if (!a.has_landed || !b.has_landed) && vel_n < -220 {
@@ -667,9 +805,9 @@ impl GameState {
                     b.vx += (nx * imp_b) >> FP_SHIFT;
                     b.vy += (ny * imp_b) >> FP_SHIFT;
 
-                    // Tangential friction.
+                    // Stronger tangential friction stops sideways resting vibration.
                     let vel_t = (-rvx * ny + rvy * nx) >> FP_SHIFT;
-                    let jt = (-vel_t * 48) >> 8;
+                    let jt = (-vel_t * 72) >> 8;
                     let jt_a = (jt * ratio_a) >> 8;
                     let jt_b = jt - jt_a;
 
@@ -710,6 +848,9 @@ impl GameState {
                 if b.x - r_b >= right_a {
                     break;
                 }
+                if a.is_sleeping() && b.is_sleeping() {
+                    continue;
+                }
 
                 let r_sum = r_a + r_b;
                 let dy = b.y - a.y;
@@ -731,8 +872,8 @@ impl GameState {
                 }
 
                 let dist4 = fast_dist_q4(dist_sq4, (r_a_px + r_b_px) as usize, r_sum4, r_sum4_sq);
-                let overlap_fp = (r_sum4 - dist4 as i32) << 4;
-                if overlap_fp <= 16 {
+                let excess = ((r_sum4 - dist4 as i32) << 4) - PENETRATION_SLOP_FP;
+                if excess <= 0 {
                     continue;
                 }
 
@@ -743,8 +884,16 @@ impl GameState {
                     (FP_ONE, 0)
                 };
 
-                let ratio_a = MASS_RATIO_LUT[a.tier as usize][b.tier as usize] as i32;
-                let corr = (overlap_fp * 192) >> 8;
+                let a_sleep = a.is_sleeping();
+                let b_sleep = b.is_sleeping();
+                let ratio_a = if a_sleep && !b_sleep {
+                    0
+                } else if b_sleep && !a_sleep {
+                    256
+                } else {
+                    MASS_RATIO_LUT[a.tier as usize][b.tier as usize] as i32
+                };
+                let corr = (excess * 136) >> 8;
                 let corr_a = (corr * ratio_a) >> 8;
                 let corr_b = corr - corr_a;
 
@@ -799,11 +948,17 @@ impl GameState {
                 y: clamped_y,
                 vx: ((a.vx + b.vx) >> 2).clamp(-280, 280),
                 vy: -88,
+                render_x_px: ((clamped_x + (FP_ONE >> 1)) >> FP_SHIFT) as i16,
+                render_y_px: ((clamped_y + (FP_ONE >> 1)) >> FP_SHIFT) as i16,
+                prev_x: clamped_x,
+                prev_y: clamped_y,
                 angle: 0,
                 omega: 0,
                 grace: 18,
                 pop_timer: 10,
                 has_landed: true,
+                calm_frames: 0,
+                supported: false,
                 merged_this_step: true,
             };
             self.max_tier = self.max_tier.max(next_tier);
@@ -913,11 +1068,17 @@ impl GameState {
                 y,
                 vx,
                 vy,
+                render_x_px: ((x + (FP_ONE >> 1)) >> FP_SHIFT) as i16,
+                render_y_px: ((y + (FP_ONE >> 1)) >> FP_SHIFT) as i16,
+                prev_x: x,
+                prev_y: y,
                 angle: 0,
                 omega: 0,
                 grace: 24,
                 pop_timer: 0,
                 has_landed: true,
+                calm_frames: 0,
+                supported: false,
                 merged_this_step: false,
             };
         }

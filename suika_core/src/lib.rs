@@ -33,19 +33,15 @@ mod tests {
     use super::*;
 
     fn test_body(tier: u8, x_px: i32, y_px: i32, vx: i32, vy: i32) -> FruitBody {
-        FruitBody {
-            tier,
-            x: x_px << FP_SHIFT,
-            y: y_px << FP_SHIFT,
-            vx,
-            vy,
-            angle: 0,
-            omega: 0,
-            grace: 0,
-            pop_timer: 0,
-            has_landed: true,
-            merged_this_step: false,
-        }
+        let mut b = FruitBody::EMPTY;
+        b.tier = tier;
+        b.x = x_px << FP_SHIFT;
+        b.y = y_px << FP_SHIFT;
+        b.vx = vx;
+        b.vy = vy;
+        b.render_x_px = x_px as i16;
+        b.render_y_px = y_px as i16;
+        b
     }
 
     #[test]
@@ -222,6 +218,23 @@ mod tests {
             assert!(f.x >= r && f.x <= JAR_WIDTH_FP - r, "x out of bounds");
             assert!(f.y <= JAR_HEIGHT_FP - r, "y fell through floor");
         }
+
+        // Verify settled pile enters calm sleep with zero rendered pixel jitter!
+        let snap: std::vec::Vec<(i32, i32)> = game
+            .active_fruits()
+            .iter()
+            .map(|f| (f.x_px(), f.y_px()))
+            .collect();
+        let mut jitter_moves = 0usize;
+        for _ in 0..30 {
+            game.step_frame();
+            for (idx, f) in game.active_fruits().iter().enumerate() {
+                if idx < snap.len() && (f.x_px(), f.y_px()) != snap[idx] {
+                    jitter_moves += 1;
+                }
+            }
+        }
+        assert_eq!(jitter_moves, 0, "settled pile must not shake or jitter");
     }
 
     #[test]

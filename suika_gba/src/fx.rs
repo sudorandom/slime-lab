@@ -167,11 +167,8 @@ impl FxState {
             self.spawn_particle(sx, sy, vx, vy, life, kind);
         }
 
-        // Cozy damped shake on big merges or combos
+        // Ultra-subtle shake ONLY on King Slime / Double King Slime celebrations.
         if ev.is_double_crown || ev.new_tier >= MAX_TIER {
-            self.shake_timer = 14;
-            self.shake_mag = 2;
-        } else if ev.new_tier >= 7 || ev.combo >= 3 {
             self.shake_timer = 8;
             self.shake_mag = 1;
         }
