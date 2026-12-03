@@ -2001,159 +2001,938 @@ def synth_arpeggio(
     return buf
 
 
-def render_bgm_track(
-    bpm: float,
-    melody: Sequence[Tuple[int, float]],
-    bass: Sequence[Tuple[int, float]],
-    chords: Sequence[Tuple[Sequence[int], float]],
-    lead_duty: float = 0.25,
-) -> List[float]:
-    sec_per_beat = 60.0 / bpm
-    total_beats = sum(d for _, d in melody)
-    total_samples = int(round(total_beats * sec_per_beat * SAMPLE_RATE))
-    buf = [0.0] * total_samples
+class RpgLCG:
+    """Deterministic PRNG for crisp medieval percussion."""
+
+    def __init__(self, seed: int = 2026) -> None:
+        self.state = seed & 0xFFFFFFFF
+
+    def next_float(self) -> float:
+        self.state = (1664525 * self.state + 1013904223) & 0xFFFFFFFF
+        return (self.state / 2147483648.0) - 1.0
+
+
+def one_pole_lowpass(samples: List[float], cutoff_hz: float, circular: bool = True) -> List[float]:
+    rc = 1.0 / (2.0 * math.pi * cutoff_hz)
+    dt = 1.0 / SAMPLE_RATE
+    alpha = dt / (rc + dt)
+    out = [0.0] * len(samples)
+    y = 0.0
+    if circular and samples:
+        warm = min(len(samples), 2048)
+        for i in range(len(samples) - warm, len(samples)):
+            y += alpha * (samples[i] - y)
+    for i, x in enumerate(samples):
+        y += alpha * (x - y)
+        out[i] = y
+    return out
+
+
+class RpgTrackBuilder:
+    """Band-limited 16-bit RPG apothecary soundtrack synthesizer with exact circular wrap."""
+
+    def __init__(self, bpm: float, total_steps: int, steps_per_beat: int = 4, seed: int = 1337) -> None:
+        self.step_samples = int(round((60.0 / bpm / steps_per_beat) * SAMPLE_RATE))
+        self.total_steps = total_steps
+        self.total_samples = total_steps * self.step_samples
+        self.buf = [0.0] * self.total_samples
+        self.rng = RpgLCG(seed)
+
+    def add_chords(
+        self,
+        chords: Sequence[Tuple[int, int, Sequence[int]]],
+        style: str = "lute",
+        amp: float = 0.078,
+        strum_sec: float = 0.011,
+    ) -> None:
+        """
+        Styles:
+          - 'lute': warm plucked medieval lute/harp strum
+          - 'strings': lush warm sanctuary string/organ pad
+          - 'harpsi': crisp baroque harpsichord comping
+        """
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        sin = math.sin
+        exp = math.exp
+        two_pi = 2.0 * math.pi
+
+        for step, dur_steps, notes in chords:
+            base_start = step * step_s
+            dur_sec = dur_steps * step_s / sr
+            rel_sec = 0.30 if style == "strings" else 0.16
+            note_len = int((dur_sec + rel_sec) * sr)
+            inv_rel = 1.0 / rel_sec
+            amp_v = amp / math.sqrt(max(1.0, len(notes) / 3.0))
+            for v_idx, midi in enumerate(notes):
+                freq = note_freq(midi)
+                w1 = two_pi * freq / sr
+                strum = 0 if style == "strings" else int(v_idx * strum_sec * sr)
+                start = (base_start + strum) % total
+                if style == "strings":
+                    w2, w3 = 2.0 * w1, 3.0 * w1
+                    for n in range(note_len):
+                        t = n / sr
+                        att = 1.0 if t >= 0.085 else (t / 0.085)
+                        rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) * inv_rel)
+                        env = att * rel
+                        if env <= 4e-4:
+                            continue
+                        s = 0.78 * sin(w1 * n) + 0.16 * sin(w2 * n) + 0.06 * sin(w3 * n)
+                        buf[(start + n) % total] += s * env * amp_v
+                elif style == "harpsi":
+                    w2, w3, w4 = 2.0 * w1, 3.0 * w1, 4.0 * w1
+                    for n in range(note_len):
+                        t = n / sr
+                        att = 1.0 if t >= 0.003 else (t / 0.003)
+                        dec = exp(-t * 4.5)
+                        rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) * inv_rel)
+                        env = att * dec * rel
+                        if env <= 5e-4:
+                            if t > 0.02:
+                                break
+                            continue
+                        br = exp(-t * 10.0)
+                        s = (
+                            0.55 * sin(w1 * n)
+                            + 0.30 * sin(w2 * n)
+                            + (0.16 * br + 0.04) * sin(w3 * n)
+                            + (0.12 * br) * sin(w4 * n)
+                        )
+                        buf[(start + n) % total] += s * env * amp_v
+                else:  # lute
+                    w2, w3 = 2.0 * w1, 3.0 * w1
+                    for n in range(note_len):
+                        t = n / sr
+                        att = 1.0 if t >= 0.004 else (t / 0.004)
+                        dec = exp(-t * 3.2)
+                        rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) * inv_rel)
+                        env = att * dec * rel
+                        if env <= 5e-4:
+                            if t > 0.02:
+                                break
+                            continue
+                        pluck = exp(-t * 16.0) * 0.22
+                        s = 0.76 * sin(w1 * n) + (0.20 + pluck) * sin(w2 * n) + (0.06 + pluck * 0.5) * sin(w3 * n)
+                        buf[(start + n) % total] += s * env * amp_v
+
+    def add_bass(
+        self,
+        notes: Sequence[Tuple[int, int, int]],
+        amp: float = 0.24,
+        decay_rate: float = 1.8,
+        plucked: bool = False,
+    ) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        sin = math.sin
+        exp = math.exp
+        two_pi = 2.0 * math.pi
+        for step, dur_steps, midi in notes:
+            if midi <= 0:
+                continue
+            start = (step * step_s) % total
+            dur_sec = dur_steps * step_s / sr
+            rel_sec = 0.08
+            note_len = int((dur_sec + rel_sec) * sr)
+            inv_rel = 1.0 / rel_sec
+            freq = note_freq(midi)
+            w1 = two_pi * freq / sr
+            w2 = 2.0 * w1
+            w3 = 3.0 * w1
+            for n in range(note_len):
+                t = n / sr
+                att = 1.0 if t >= 0.010 else (t / 0.010)
+                dec = exp(-t * (decay_rate * (1.6 if plucked else 1.0)))
+                rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) * inv_rel)
+                env = att * dec * rel
+                if env <= 5e-4:
+                    if t > 0.02:
+                        break
+                    continue
+                s = 0.80 * sin(w1 * n) + 0.19 * sin(w2 * n) + 0.07 * sin(w3 * n)
+                buf[(start + n) % total] += s * env * amp
 
     def add_voice(
-        notes: Sequence[Tuple[int, float]],
-        gain: float,
-        wave_fn,
-        attack: float = 0.010,
-        decay: float = 0.28,
+        self,
+        notes: Sequence[Tuple[int, int, int]],
+        style: str = "flute",
+        amp: float = 0.155,
+        echo_steps: int = 3,
+        echo_gain: float = 0.20,
     ) -> None:
-        t_beat = 0.0
-        for midi, dur in notes:
-            start = int(round(t_beat * sec_per_beat * SAMPLE_RATE))
-            length = int(round(dur * sec_per_beat * SAMPLE_RATE))
-            if midi > 0 and length > 0:
-                freq = note_freq(midi)
-                phase = 0.0
-                for i in range(length):
-                    idx = start + i
-                    if idx >= total_samples:
-                        break
-                    t = i / SAMPLE_RATE
-                    rel = i / length
-                    phase += freq / SAMPLE_RATE
-                    env = min(1.0, t / max(attack, 1e-4)) * math.exp(-t / max(decay, 0.05))
-                    if rel > 0.85:
-                        env *= (1.0 - rel) / 0.15
-                    buf[idx] += gain * env * wave_fn(phase)
-            t_beat += dur
+        """
+        Styles:
+          - 'flute': airy medieval ocarina/whistle with gentle delayed vibrato
+          - 'oboe': charming baroque woodwind reed (odd+even balanced harmonics)
+          - 'celesta': shimmering alchemy bell/glockenspiel
+          - 'harp': bright crystalline harp arpeggio pluck
+          - 'marimba': playful bouncy wooden apothecary mallet
+        """
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        echo_off = echo_steps * step_s
+        sin = math.sin
+        exp = math.exp
+        two_pi = 2.0 * math.pi
 
-    add_voice(melody, 0.38, lambda p: 0.45 * osc_pulse(p, lead_duty) + 0.55 * osc_sine(p), 0.010, 0.30)
-    add_voice(bass, 0.36, lambda p: osc_triangle(p), 0.008, 0.42)
+        for step, dur_steps, midi in notes:
+            if midi <= 0:
+                continue
+            start = (step * step_s) % total
+            dur_sec = dur_steps * step_s / sr
+            rel_sec = 0.22 if style in ("celesta", "harp", "flute") else 0.14
+            note_len = int((dur_sec + rel_sec) * sr)
+            inv_rel = 1.0 / rel_sec
+            freq = note_freq(midi)
+            w1 = two_pi * freq / sr
+            phase = 0.0
+            for n in range(note_len):
+                t = n / sr
+                rel = 1.0 if t < dur_sec else max(0.0, 1.0 - (t - dur_sec) * inv_rel)
+                if style == "flute":
+                    att = 1.0 if t >= 0.018 else (t / 0.018)
+                    dec = exp(-t * 1.15)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.03:
+                            break
+                        continue
+                    vib = 1.0 + (0.006 * sin(two_pi * 5.6 * t) if t > 0.12 else 0.0)
+                    phase += w1 * vib
+                    s = (0.80 * sin(phase) + 0.18 * sin(2.0 * phase) + 0.05 * sin(3.0 * phase)) * env
+                elif style == "oboe":
+                    att = 1.0 if t >= 0.014 else (t / 0.014)
+                    dec = exp(-t * 1.25)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.03:
+                            break
+                        continue
+                    vib = 1.0 + (0.0055 * sin(two_pi * 5.8 * t) if t > 0.12 else 0.0)
+                    phase += w1 * vib
+                    s = (
+                        0.58 * sin(phase)
+                        + 0.34 * sin(2.0 * phase)
+                        + 0.22 * sin(3.0 * phase)
+                        + 0.08 * sin(4.0 * phase)
+                    ) * env
+                elif style == "celesta":
+                    att = 1.0 if t >= 0.004 else (t / 0.004)
+                    dec = exp(-t * 4.0)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.02:
+                            break
+                        continue
+                    glint = exp(-t * 18.0) * 0.24
+                    s = (0.80 * sin(w1 * n) + 0.18 * sin(2.0 * w1 * n) + (0.04 + glint) * sin(3.0 * w1 * n)) * env
+                elif style == "harp":
+                    att = 1.0 if t >= 0.003 else (t / 0.003)
+                    dec = exp(-t * 5.2)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.02:
+                            break
+                        continue
+                    br = exp(-t * 14.0) * 0.22
+                    s = (0.76 * sin(w1 * n) + (0.20 + br) * sin(2.0 * w1 * n) + (0.06 + br * 0.5) * sin(3.0 * w1 * n)) * env
+                else:  # marimba
+                    att = 1.0 if t >= 0.004 else (t / 0.004)
+                    dec = exp(-t * 4.8)
+                    env = att * dec * rel
+                    if env <= 4e-4:
+                        if t > 0.02:
+                            break
+                        continue
+                    wood = exp(-t * 30.0) * 0.22
+                    s = (0.82 * sin(w1 * n) + 0.16 * sin(2.0 * w1 * n) + wood * sin(3.98 * w1 * n)) * env
+                val = s * amp
+                buf[(start + n) % total] += val
+                if echo_gain > 0.0:
+                    buf[(start + echo_off + n) % total] += val * echo_gain
 
-    t_beat = 0.0
-    for chord_notes, dur in chords:
-        start = int(round(t_beat * sec_per_beat * SAMPLE_RATE))
-        length = int(round(dur * sec_per_beat * SAMPLE_RATE))
-        if length > 0:
-            phases = [0.0] * len(chord_notes)
-            freqs = [note_freq(m) for m in chord_notes]
-            for i in range(length):
-                idx = start + i
-                if idx >= total_samples:
-                    break
-                t = i / SAMPLE_RATE
-                rel = i / length
-                env = min(1.0, t / 0.03) * (1.0 - 0.35 * rel)
-                if rel > 0.88:
-                    env *= (1.0 - rel) / 0.12
-                val = 0.0
-                for ci, f in enumerate(freqs):
-                    phases[ci] += f / SAMPLE_RATE
-                    val += osc_sine(phases[ci])
-                buf[idx] += 0.11 * env * val
-        t_beat += dur
+    def add_bodhran(self, steps: Sequence[Tuple[int, float]], f_base: float = 68.0, amp: float = 0.17) -> None:
+        """Warm medieval hand-drum / frame drum."""
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        klen = int(0.105 * sr)
+        wave_d = []
+        ph = 0.0
+        for n in range(klen):
+            t = n / sr
+            f = f_base + 54.0 * math.exp(-t * 30.0)
+            ph += 2.0 * math.pi * f / sr
+            env = min(1.0, t / 0.004) * math.exp(-t * 22.0)
+            wave_d.append((math.sin(ph) + 0.18 * math.sin(2.0 * ph)) * env * amp)
+        for st, g in steps:
+            base = (st * step_s) % total
+            for n, v in enumerate(wave_d):
+                buf[(base + n) % total] += v * g
 
-    fade = min(96, total_samples // 10)
-    for i in range(fade):
-        w = i / fade
-        buf[i] *= w
-        buf[total_samples - 1 - i] *= w
-    return buf
+    def add_woodblock(self, steps: Sequence[Tuple[int, float]], freq: float = 660.0, amp: float = 0.062) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        wlen = int(0.036 * sr)
+        w1 = 2.0 * math.pi * freq / sr
+        w2 = 2.0 * math.pi * (freq * 1.52) / sr
+        wave_w = []
+        for n in range(wlen):
+            t = n / sr
+            env = min(1.0, t / 0.0015) * math.exp(-t * 92.0)
+            wave_w.append((0.72 * math.sin(w1 * n) + 0.28 * math.sin(w2 * n)) * env * amp)
+        for st, g in steps:
+            base = (st * step_s) % total
+            for n, v in enumerate(wave_w):
+                buf[(base + n) % total] += v * g
+
+    def add_tambourine(self, steps: Sequence[Tuple[int, float]], amp: float = 0.034) -> None:
+        buf = self.buf
+        total = self.total_samples
+        sr = SAMPLE_RATE
+        step_s = self.step_samples
+        tlen = int(0.044 * sr)
+        rng = self.rng
+        for st, g in steps:
+            base = (st * step_s) % total
+            prev = 0.0
+            for n in range(tlen):
+                t = n / sr
+                w = rng.next_float()
+                hp = w - 0.72 * prev
+                prev = w
+                jingle = 0.25 * math.sin(2.0 * math.pi * 4650.0 * t)
+                env = min(1.0, t / 0.003) * math.exp(-t * 62.0)
+                buf[(base + n) % total] += (hp + jingle) * env * amp * g
+
+    def master(self, cutoff_hz: float = 4600.0) -> List[float]:
+        buf = one_pole_lowpass(self.buf, cutoff_hz=cutoff_hz, circular=True)
+        buf = [math.tanh(x * 1.12) for x in buf]
+        peak = max(abs(x) for x in buf) or 1.0
+        scale = 0.88 / peak
+        return [x * scale for x in buf]
+
+
+def generate_bgm_potion() -> List[float]:
+    """
+    Track 0 ("POTION" / bgm_orchard.wav): 32-bar bouncy 16-bit RPG Item Shop suite (~65.1s at 118 BPM).
+      A  (bars  0-7):  Dm | F | Gm | A7 | F | Bb | Gm->A7 | Dm
+      A' (bars  8-15): Baroque harpsichord counter-arpeggios + joyful melody ornaments
+      B  (bars 16-23): Sunlit F-major marketplace bridge: F | C | Dm | Am | Bb | F | Gm | A7
+      C  (bars 24-31): Bustling shop climax with sparkling celesta harmony & lively medieval percussion
+    """
+    tb = RpgTrackBuilder(bpm=118.0, total_steps=32 * 16, steps_per_beat=4, seed=4101)
+
+    Dm  = [62, 65, 69]
+    F   = [65, 69, 72]
+    Gm  = [62, 67, 70]
+    A7  = [61, 64, 67, 69]
+    Bb  = [62, 65, 70]
+    C   = [60, 64, 67]
+    C7  = [60, 64, 67, 70]
+    Am  = [60, 64, 69]
+
+    # 1. Bouncy Lute Chords (all 32 bars, oom-pah bounce on off-beats)
+    prog = [
+        # A (0-7)
+        (Dm, F), (Gm, A7), (F, Bb), (Gm, Dm),
+        (Dm, F), (Gm, A7), (Bb, A7), (Dm, Dm),
+        # A' (8-15)
+        (Dm, F), (Gm, A7), (F, Bb), (Gm, A7),
+        (Dm, C), (Bb, F), (Gm, A7), (Dm, C7),
+        # B (16-23): bright F-major bridge
+        (F, F), (C, C), (Dm, Dm), (Am, Am),
+        (Bb, Bb), (F, F), (Gm, Gm), (A7, A7),
+        # C (24-31): energetic reprise
+        (Dm, F), (Gm, C7), (F, Bb), (Gm, A7),
+        (Dm, F), (Bb, Gm), (A7, A7), (Dm, A7),
+    ]
+    lute_chords: List[Tuple[int, int, Sequence[int]]] = []
+    for b, (c1, c2) in enumerate(prog):
+        base = b * 16
+        if 16 <= b < 24:  # B: open lyrical strums
+            lute_chords += [(base, 6, c1), (base + 6, 4, c1), (base + 10, 6, c2)]
+        else:
+            lute_chords += [(base + 2, 4, c1), (base + 6, 2, c1), (base + 10, 4, c2), (base + 14, 2, c2)]
+    tb.add_chords(lute_chords, style="lute", amp=0.072)
+
+    # Warm sanctuary strings join in B & C
+    str_chords = [
+        (b * 16, 16, prog[b][0]) for b in range(16, 32)
+    ]
+    tb.add_chords(str_chords, style="strings", amp=0.036)
+
+    # 2. Bouncy Walking Cello Bass (32 bars)
+    bass_bars = [
+        # A (0-7)
+        (50, 57, 53, 60), (55, 58, 57, 52), (53, 57, 58, 53), (55, 57, 50, 57),
+        (50, 57, 53, 60), (55, 52, 57, 61), (58, 53, 57, 52), (50, 57, 53, 50),
+        # A' (8-15)
+        (50, 53, 57, 60), (55, 58, 57, 52), (53, 60, 58, 53), (55, 58, 57, 52),
+        (50, 57, 48, 55), (46, 53, 53, 57), (55, 58, 57, 61), (50, 53, 48, 52),
+        # B (16-23): F major
+        (53, 57, 60, 57), (48, 52, 55, 52), (50, 53, 57, 53), (45, 48, 52, 48),
+        (46, 50, 53, 50), (53, 57, 60, 57), (55, 58, 62, 58), (57, 52, 57, 55),
+        # C (24-31)
+        (50, 57, 53, 60), (55, 58, 48, 55), (53, 60, 58, 53), (55, 58, 57, 52),
+        (50, 57, 53, 57), (46, 53, 55, 58), (57, 61, 57, 52), (50, 53, 57, 55),
+    ]
+    bass: List[Tuple[int, int, int]] = []
+    for b, (n0, n1, n2, n3) in enumerate(bass_bars):
+        base = b * 16
+        bass += [(base, 4, n0), (base + 4, 4, n1), (base + 8, 4, n2), (base + 12, 4, n3)]
+    tb.add_bass(bass, amp=0.22, decay_rate=1.8, plucked=True)
+
+    # 3. Harpsichord / Harp sparkle arpeggio in A' (bars 8-15) & C (bars 24-31)
+    arp_notes: List[Tuple[int, int, int]] = []
+    for b in list(range(8, 16)) + list(range(24, 32)):
+        c1, c2 = prog[b]
+        base = b * 16
+        seq = [c1[0], c1[1], c1[2], c1[1], c2[0], c2[1], c2[2], c2[1]]
+        for i, m in enumerate(seq):
+            arp_notes.append((base + i * 2, 2, m + 12))
+    tb.add_voice(arp_notes, style="harp", amp=0.052, echo_steps=3, echo_gain=0.10)
+
+    # 4. Main Lead Melody (bright ocarina/flute, 32 bars)
+    melody = [
+        # A (0-7): iconic bouncy shop hook
+        (0, 2, 74), (2, 2, 77), (4, 2, 81), (6, 2, 86), (8, 4, 84), (12, 4, 81),
+        (16, 2, 79), (18, 2, 77), (20, 2, 76), (22, 2, 77), (24, 6, 79),
+        (32, 2, 81), (34, 2, 84), (36, 2, 86), (38, 2, 84), (40, 4, 81), (44, 4, 77),
+        (48, 2, 76), (50, 2, 79), (52, 2, 77), (54, 2, 76), (56, 6, 74),
+        (64, 2, 74), (66, 2, 77), (68, 2, 81), (70, 2, 86), (72, 4, 88), (76, 4, 86),
+        (80, 2, 84), (82, 2, 82), (84, 2, 81), (86, 2, 79), (88, 6, 81),
+        (96, 2, 82), (98, 2, 86), (100, 2, 84), (102, 2, 82), (104, 4, 81), (108, 4, 79),
+        (112, 4, 77), (116, 4, 76), (120, 6, 74),
+        # A' (8-15): spirited ornamented variation
+        (128, 2, 74), (130, 2, 77), (132, 2, 81), (134, 2, 86), (136, 2, 88), (138, 2, 86), (140, 4, 84),
+        (144, 2, 82), (146, 2, 81), (148, 2, 79), (150, 2, 81), (152, 6, 85),
+        (160, 2, 86), (162, 2, 84), (164, 2, 81), (166, 2, 84), (168, 4, 82), (172, 4, 79),
+        (176, 2, 79), (178, 2, 81), (180, 2, 82), (182, 2, 81), (184, 6, 85),
+        (192, 2, 86), (194, 2, 84), (196, 2, 81), (198, 2, 77), (200, 4, 79), (204, 4, 84),
+        (208, 2, 82), (210, 2, 81), (212, 2, 79), (214, 2, 77), (216, 4, 81), (220, 4, 77),
+        (224, 2, 79), (226, 2, 82), (228, 2, 81), (230, 2, 79), (232, 4, 76), (236, 4, 79),
+        (240, 6, 74), (248, 4, 76), (252, 4, 79),
+        # B (16-23): sunlit F-major marketplace bridge!
+        (256, 6, 81), (262, 2, 84), (264, 4, 86), (268, 4, 84),
+        (272, 6, 88), (278, 2, 86), (280, 6, 84),
+        (288, 4, 86), (292, 2, 84), (294, 2, 81), (296, 4, 84), (300, 4, 81),
+        (304, 6, 79), (310, 2, 81), (312, 6, 76),
+        (320, 4, 82), (324, 2, 81), (326, 2, 79), (328, 4, 82), (332, 4, 86),
+        (336, 6, 84), (342, 2, 81), (344, 6, 77),
+        (352, 4, 79), (356, 4, 82), (360, 4, 86), (364, 4, 84),
+        (368, 6, 85), (374, 4, 81), (378, 4, 79), (382, 2, 76),
+        # C (24-31): festive shop climax
+        (384, 2, 86), (386, 2, 84), (388, 2, 81), (390, 2, 86), (392, 4, 89), (396, 4, 88),
+        (400, 2, 86), (402, 2, 82), (404, 2, 79), (406, 2, 82), (408, 6, 84),
+        (416, 2, 84), (418, 2, 86), (420, 2, 89), (422, 2, 86), (424, 4, 82), (428, 4, 81),
+        (432, 2, 79), (434, 2, 82), (436, 2, 81), (438, 2, 79), (440, 6, 85),
+        (448, 2, 86), (450, 2, 84), (452, 2, 81), (454, 2, 77), (456, 4, 81), (460, 4, 84),
+        (464, 2, 82), (466, 2, 86), (468, 2, 84), (470, 2, 82), (472, 4, 81), (476, 4, 79),
+        (480, 4, 76), (484, 4, 79), (488, 4, 85), (492, 4, 81),
+        (496, 8, 74), (504, 4, 76), (508, 4, 79),
+    ]
+    tb.add_voice(melody, style="flute", amp=0.155, echo_steps=3, echo_gain=0.18)
+
+    # 5. Sparkling Celesta Countermelody (answers in B, harmonizes in C)
+    celesta = [
+        # B twinkling answers
+        (264, 4, 77), (280, 4, 79), (296, 4, 77), (312, 4, 72),
+        (328, 4, 77), (344, 4, 72), (360, 4, 79), (376, 4, 76),
+        # C bright harmony
+        (384, 4, 81), (392, 4, 84), (400, 4, 79), (408, 6, 79),
+        (416, 4, 81), (424, 4, 77), (432, 4, 74), (440, 6, 76),
+        (448, 4, 81), (456, 4, 77), (464, 4, 77), (472, 4, 74),
+        (480, 4, 73), (488, 4, 76), (496, 8, 77),
+    ]
+    tb.add_voice(celesta, style="celesta", amp=0.072, echo_steps=6, echo_gain=0.18)
+
+    # 6. Medieval Apothecary Percussion (Bodhran + Woodblock + Tambourine)
+    bodhran: List[Tuple[int, float]] = []
+    wood: List[Tuple[int, float]] = []
+    tamb: List[Tuple[int, float]] = []
+    for b in range(32):
+        base = b * 16
+        if 16 <= b < 20:  # Lighter sunlit bridge
+            bodhran.append((base + 0, 0.70))
+            wood += [(base + 4, 0.75), (base + 12, 0.75)]
+            tamb += [(base + 4, 0.70), (base + 12, 0.80)]
+        else:
+            bodhran += [(base + 0, 1.0), (base + 8, 0.88)]
+            if b >= 8 and b % 2 == 1:
+                bodhran.append((base + 14, 0.65))
+            wood += [(base + 4, 0.90), (base + 12, 0.90)]
+            if b in (15, 23, 31):
+                wood += [(base + 10, 0.65), (base + 14, 0.85), (base + 15, 0.95)]
+            if b >= 8:
+                for o in (2, 6, 10, 14):
+                    tamb.append((base + o, 0.70 if o in (6, 14) else 0.95))
+    tb.add_bodhran(bodhran, f_base=68.0, amp=0.165)
+    tb.add_woodblock(wood, freq=680.0, amp=0.056)
+    tb.add_tambourine(tamb, amp=0.030)
+    return tb.master(cutoff_hz=4800.0)
+
+
+def generate_bgm_tavern() -> List[float]:
+    """
+    Track 1 ("TAVERN" / bgm_peach.wav): 48-bar jaunty 3/4 medieval fantasy waltz (~65.5s at 132 BPM).
+      A  (bars  0-11): G | G/B | C | D7 | G | C | D7 | G | Em | C | Am | D7
+      A' (bars 12-23): Ornamented whistle reprise + twinkling celesta chimes on beat 3
+      B  (bars 24-35): Bittersweet E-minor hearthside waltz with warm strings & harp arpeggios
+      C  (bars 36-47): Festive tavern finale with whistle + reed harmony in 3rds
+    """
+    # 12 steps per 3/4 bar (4 steps per beat) -> 48 * 12 = 576 steps
+    tb = RpgTrackBuilder(bpm=132.0, total_steps=48 * 12, steps_per_beat=4, seed=5203)
+
+    G  = [59, 62, 67]
+    C  = [60, 64, 67]
+    D7 = [60, 62, 66, 69]
+    D  = [62, 66, 69]
+    Em = [59, 64, 67]
+    Bm = [59, 62, 66]
+    Am = [60, 64, 69]
+    B7 = [59, 63, 66, 69]
+
+    prog = [
+        # A (0-11)
+        (43, G), (47, G), (48, C), (50, D7),
+        (43, G), (48, C), (50, D7), (43, G),
+        (40, Em), (48, C), (45, Am), (50, D7),
+        # A' (12-23)
+        (43, G), (47, G), (48, C), (50, D7),
+        (43, G), (40, Em), (45, Am), (50, D7),
+        (48, C), (43, G), (45, Am), (50, D7),
+        # B (24-35): E minor bittersweet bridge
+        (40, Em), (47, Bm), (48, C), (43, G),
+        (45, Am), (40, Em), (48, C), (47, B7),
+        (40, Em), (45, Am), (50, D), (50, D7),
+        # C (36-47): festive toast finale
+        (43, G), (42, D), (40, Em), (47, Bm),
+        (48, C), (43, G), (45, Am), (50, D7),
+        (43, G), (48, C), (50, D7), (43, G),
+    ]
+
+    # Waltz oom-pah-pah lute on beats 2 & 3 + cello bass on beat 1
+    lute: List[Tuple[int, int, Sequence[int]]] = []
+    bass: List[Tuple[int, int, int]] = []
+    for b, (root, ch) in enumerate(prog):
+        base = b * 12
+        bass.append((base, 8, root))
+        bass.append((base + 8, 4, root + 7))
+        lute += [(base + 4, 4, ch), (base + 8, 4, ch)]
+    tb.add_chords(lute, style="lute", amp=0.072, strum_sec=0.008)
+    tb.add_bass(bass, amp=0.22, decay_rate=1.6)
+
+    # Warm strings pad in B & C
+    str_pad = [(b * 12, 12, prog[b][1]) for b in range(24, 48)]
+    tb.add_chords(str_pad, style="strings", amp=0.038)
+
+    # Harp arpeggio sweep in B (bars 24-35)
+    harp_b: List[Tuple[int, int, int]] = []
+    for b in range(24, 36):
+        _, ch = prog[b]
+        base = b * 12
+        notes = [ch[0] + 12, ch[1] + 12, ch[2] + 12, ch[1] + 12, ch[2] + 12, ch[0] + 24]
+        for i, m in enumerate(notes):
+            harp_b.append((base + i * 2, 2, m))
+    tb.add_voice(harp_b, style="harp", amp=0.050, echo_steps=0, echo_gain=0.0)
+
+    # Tin-Whistle Waltz Lead (48 bars of 3/4)
+    def waltz_bars(bars_list: Sequence[Sequence[Tuple[int, int, int]]], start_bar: int) -> List[Tuple[int, int, int]]:
+        out = []
+        for idx, bar_events in enumerate(bars_list):
+            base = (start_bar + idx) * 12
+            for off, dur, midi in bar_events:
+                out.append((base + off, dur, midi))
+        return out
+
+    mel = []
+    # A (bars 0-11)
+    mel += waltz_bars([
+        [(0, 6, 79), (6, 2, 83), (8, 4, 86)],
+        [(0, 4, 83), (4, 4, 81), (8, 4, 79)],
+        [(0, 6, 76), (6, 2, 79), (8, 4, 81)],
+        [(0, 8, 74)],
+        [(0, 6, 83), (6, 2, 86), (8, 4, 88)],
+        [(0, 4, 86), (4, 4, 83), (8, 4, 81)],
+        [(0, 4, 79), (4, 4, 81), (8, 4, 78)],
+        [(0, 8, 79)],
+        [(0, 6, 83), (6, 2, 81), (8, 4, 79)],
+        [(0, 4, 76), (4, 4, 79), (8, 4, 84)],
+        [(0, 6, 81), (6, 2, 79), (8, 4, 76)],
+        [(0, 8, 78), (8, 4, 74)],
+    ], 0)
+    # A' (bars 12-23): brighter ornamented variation
+    mel += waltz_bars([
+        [(0, 4, 79), (4, 2, 81), (6, 2, 83), (8, 4, 86)],
+        [(0, 4, 88), (4, 4, 86), (8, 4, 83)],
+        [(0, 6, 84), (6, 2, 83), (8, 4, 79)],
+        [(0, 6, 81), (6, 2, 79), (8, 4, 78)],
+        [(0, 6, 83), (6, 2, 86), (8, 4, 91)],
+        [(0, 4, 88), (4, 4, 86), (8, 4, 83)],
+        [(0, 6, 84), (6, 2, 81), (8, 4, 79)],
+        [(0, 8, 81)],
+        [(0, 4, 84), (4, 4, 83), (8, 4, 79)],
+        [(0, 4, 83), (4, 4, 81), (8, 4, 79)],
+        [(0, 4, 76), (4, 4, 79), (8, 4, 81)],
+        [(0, 8, 78), (8, 4, 81)],
+    ], 12)
+    # B (bars 24-35): sweeping bittersweet E-minor hearthside waltz
+    mel += waltz_bars([
+        [(0, 6, 83), (6, 2, 86), (8, 4, 88)],
+        [(0, 6, 86), (6, 2, 83), (8, 4, 78)],
+        [(0, 6, 79), (6, 2, 81), (8, 4, 84)],
+        [(0, 8, 83), (8, 4, 79)],
+        [(0, 6, 81), (6, 2, 84), (8, 4, 88)],
+        [(0, 6, 86), (6, 2, 83), (8, 4, 79)],
+        [(0, 6, 84), (6, 2, 83), (8, 4, 79)],
+        [(0, 8, 78), (8, 4, 83)],
+        [(0, 6, 88), (6, 2, 86), (8, 4, 83)],
+        [(0, 6, 84), (6, 2, 81), (8, 4, 79)],
+        [(0, 6, 81), (6, 2, 83), (8, 4, 86)],
+        [(0, 8, 81), (8, 4, 78)],
+    ], 24)
+    # C (bars 36-47): joyful soaring tavern finale
+    mel += waltz_bars([
+        [(0, 6, 86), (6, 2, 88), (8, 4, 91)],
+        [(0, 6, 90), (6, 2, 86), (8, 4, 81)],
+        [(0, 6, 83), (6, 2, 86), (8, 4, 88)],
+        [(0, 8, 86), (8, 4, 83)],
+        [(0, 6, 84), (6, 2, 83), (8, 4, 79)],
+        [(0, 6, 83), (6, 2, 81), (8, 4, 79)],
+        [(0, 4, 76), (4, 4, 81), (8, 4, 84)],
+        [(0, 8, 86), (8, 4, 81)],
+        [(0, 6, 83), (6, 2, 86), (8, 4, 88)],
+        [(0, 4, 84), (4, 4, 83), (8, 4, 79)],
+        [(0, 4, 81), (4, 4, 79), (8, 4, 78)],
+        [(0, 10, 79)],
+    ], 36)
+    tb.add_voice(mel, style="flute", amp=0.152, echo_steps=3, echo_gain=0.15)
+
+    # Celesta chimes in A' + warm reed harmony in C
+    chimes = [(b * 12 + 8, 4, prog[b][1][2] + 12) for b in range(12, 24)]
+    tb.add_voice(chimes, style="celesta", amp=0.062, echo_steps=4, echo_gain=0.15)
+
+    harmony_c = waltz_bars([
+        [(0, 8, 79), (8, 4, 83)], [(0, 8, 81), (8, 4, 78)],
+        [(0, 8, 79), (8, 4, 83)], [(0, 8, 78), (8, 4, 74)],
+        [(0, 8, 76), (8, 4, 79)], [(0, 8, 74), (8, 4, 79)],
+        [(0, 8, 76), (8, 4, 79)], [(0, 8, 78), (8, 4, 74)],
+        [(0, 8, 79), (8, 4, 83)], [(0, 8, 79), (8, 4, 76)],
+        [(0, 8, 76), (8, 4, 74)], [(0, 10, 74)],
+    ], 36)
+    tb.add_voice(harmony_c, style="oboe", amp=0.068, echo_steps=0, echo_gain=0.0)
+
+    # 3/4 Waltz Percussion: bodhran on beat 1, tambourine on beats 2 & 3
+    bodhran: List[Tuple[int, float]] = []
+    tamb: List[Tuple[int, float]] = []
+    wood: List[Tuple[int, float]] = []
+    for b in range(48):
+        base = b * 12
+        if 24 <= b < 30:  # gentle hearthside breath in B1
+            bodhran.append((base, 0.65))
+            tamb.append((base + 8, 0.55))
+        else:
+            bodhran.append((base, 1.0))
+            tamb += [(base + 4, 0.85), (base + 8, 0.70)]
+            if b in (11, 23, 35, 47):
+                wood += [(base + 4, 0.70), (base + 8, 0.85), (base + 10, 0.90)]
+    tb.add_bodhran(bodhran, f_base=64.0, amp=0.16)
+    tb.add_woodblock(wood, freq=720.0, amp=0.055)
+    tb.add_tambourine(tamb, amp=0.032)
+    return tb.master(cutoff_hz=4700.0)
+
+
+def generate_bgm_arcane() -> List[float]:
+    """
+    Track 2 ("ARCANE" / bgm_melon.wav): 32-bar mysterious sparkling alchemy lab (~66.2s at 116 BPM).
+      A  (bars  0-7):  Am | G->C | F | G | E7 | Am | Dm | E7
+      A' (bars  8-15): Sparkling glass-celesta counter-chimes + deeper bodhran pulse
+      B  (bars 16-23): Mystical C-major/F-Lydian discovery bridge: Fmaj7 | G | Em7 | Am | Dm7 | G | Cmaj7 | E7
+      C  (bars 24-31): Brewing transmutation climax with high-register oboe + cascading harp
+    """
+    tb = RpgTrackBuilder(bpm=116.0, total_steps=32 * 16, steps_per_beat=4, seed=6307)
+
+    Am    = [57, 60, 64]
+    G     = [55, 59, 62]
+    C     = [60, 64, 67]
+    F     = [53, 57, 60]
+    Fmaj7 = [53, 57, 60, 64]
+    Dm    = [50, 57, 60, 62]
+    E7    = [52, 56, 59, 62]
+    Em7   = [52, 55, 59, 62]
+    Cmaj7 = [60, 64, 67, 71]
+
+    # 1. Swirling Alchemy Harp/Celesta 8th-note Arpeggio Bed (all 32 bars!)
+    arp_prog = [
+        # A (0-7)
+        (Am, Am), (G, C), (F, G), (E7, Am),
+        (Am, G), (F, E7), (Dm, F), (E7, E7),
+        # A' (8-15)
+        (Am, Am), (G, C), (F, G), (E7, Am),
+        (Dm, G), (C, F), (Dm, E7), (Am, E7),
+        # B (16-23): mystical discovery bridge
+        (Fmaj7, Fmaj7), (G, G), (Em7, Em7), (Am, Am),
+        (Dm, Dm), (G, G), (Cmaj7, Cmaj7), (E7, E7),
+        # C (24-31): climactic transmutation
+        (Am, Am), (F, F), (Dm, G), (C, E7),
+        (Am, G), (F, Dm), (E7, E7), (Am, E7),
+    ]
+    arp_notes: List[Tuple[int, int, int]] = []
+    for b, (c1, c2) in enumerate(arp_prog):
+        base = b * 16
+        seq1 = [c1[0] + 12, c1[1] + 12, c1[2] + 12, c1[1] + 12]
+        seq2 = [c2[0] + 12, c2[1] + 12, c2[2] + 12, c2[1] + 12]
+        for i, m in enumerate(seq1 + seq2):
+            arp_notes.append((base + i * 2, 2, m))
+    tb.add_voice(arp_notes, style="harp", amp=0.068, echo_steps=3, echo_gain=0.14)
+
+    # Lush mysterious strings pad (subtle in A, fuller in B & C)
+    pads = []
+    for b, (c1, c2) in enumerate(arp_prog):
+        base = b * 16
+        if c1 == c2:
+            pads.append((base, 16, c1))
+        else:
+            pads += [(base, 8, c1), (base + 8, 8, c2)]
+    tb.add_chords(pads, style="strings", amp=0.044)
+
+    # 2. Plucked Resonant Contrabass (32 bars)
+    bass_bars = [
+        # A (0-7)
+        (45, 52, 48, 52), (43, 50, 48, 55), (41, 48, 43, 50), (40, 47, 45, 52),
+        (45, 52, 43, 50), (41, 48, 40, 47), (38, 45, 41, 48), (40, 44, 47, 52),
+        # A' (8-15)
+        (45, 52, 48, 55), (43, 50, 48, 52), (41, 48, 43, 50), (40, 47, 45, 52),
+        (38, 45, 43, 50), (48, 52, 41, 48), (38, 45, 40, 47), (45, 48, 40, 44),
+        # B (16-23)
+        (41, 48, 53, 48), (43, 50, 55, 50), (40, 47, 52, 47), (45, 52, 57, 52),
+        (38, 45, 50, 45), (43, 50, 55, 50), (48, 52, 55, 52), (40, 44, 47, 52),
+        # C (24-31)
+        (45, 52, 45, 52), (41, 48, 41, 48), (38, 45, 43, 50), (48, 55, 40, 47),
+        (45, 52, 43, 50), (41, 48, 38, 45), (40, 44, 47, 52), (45, 48, 40, 47),
+    ]
+    bass: List[Tuple[int, int, int]] = []
+    for b, (n0, n1, n2, n3) in enumerate(bass_bars):
+        base = b * 16
+        bass += [(base, 4, n0), (base + 4, 4, n1), (base + 8, 4, n2), (base + 12, 4, n3)]
+    tb.add_bass(bass, amp=0.22, decay_rate=1.6, plucked=True)
+
+    # 3. Haunting Oboe / Reed Lead Melody (32 bars)
+    melody = [
+        # A (0-7): mysterious arcane alchemy motif
+        (0, 2, 81), (2, 2, 84), (4, 4, 88), (8, 2, 86), (10, 2, 84), (12, 4, 83),
+        (16, 2, 79), (18, 2, 83), (20, 4, 86), (24, 6, 84),
+        (32, 2, 77), (34, 2, 81), (36, 2, 84), (38, 2, 88), (40, 4, 86), (44, 4, 83),
+        (48, 2, 80), (50, 2, 83), (52, 4, 88), (56, 6, 81),
+        (64, 2, 81), (66, 2, 84), (68, 4, 88), (72, 2, 86), (74, 2, 83), (76, 4, 79),
+        (80, 2, 81), (82, 2, 84), (84, 4, 81), (88, 6, 80),
+        (96, 2, 77), (98, 2, 81), (100, 4, 86), (104, 4, 84), (108, 4, 81),
+        (112, 6, 80), (118, 2, 83), (120, 6, 76),
+        # A' (8-15): expressive melodic expansion
+        (128, 2, 81), (130, 2, 84), (132, 2, 88), (134, 2, 91), (136, 4, 88), (140, 4, 84),
+        (144, 2, 83), (146, 2, 86), (148, 4, 88), (152, 6, 84),
+        (160, 2, 81), (162, 2, 84), (164, 4, 89), (168, 4, 86), (172, 4, 83),
+        (176, 2, 80), (178, 2, 83), (180, 4, 86), (184, 6, 81),
+        (192, 2, 86), (194, 2, 84), (196, 4, 81), (200, 4, 83), (204, 4, 86),
+        (208, 2, 88), (210, 2, 86), (212, 4, 84), (216, 6, 81),
+        (224, 2, 77), (226, 2, 81), (228, 4, 84), (232, 4, 83), (236, 4, 80),
+        (240, 8, 81), (248, 4, 80), (252, 4, 76),
+        # B (16-23): glowing discovery bridge (Fmaj7 -> G -> Em7 -> Am -> Dm -> G -> Cmaj7 -> E7)
+        (256, 6, 84), (262, 2, 88), (264, 4, 89), (268, 4, 88),
+        (272, 6, 86), (278, 2, 83), (280, 6, 79),
+        (288, 6, 83), (294, 2, 86), (296, 4, 88), (300, 4, 86),
+        (304, 8, 84), (312, 6, 81),
+        (320, 6, 86), (326, 2, 84), (328, 4, 81), (332, 4, 84),
+        (336, 6, 83), (342, 2, 86), (344, 6, 91),
+        (352, 8, 88), (360, 4, 86), (364, 4, 84),
+        (368, 6, 83), (374, 4, 80), (378, 4, 83), (382, 2, 86),
+        # C (24-31): dramatic high arcane climax
+        (384, 2, 88), (386, 2, 91), (388, 4, 93), (392, 4, 91), (396, 4, 88),
+        (400, 2, 89), (402, 2, 88), (404, 4, 84), (408, 6, 81),
+        (416, 2, 86), (418, 2, 84), (420, 4, 81), (424, 4, 83), (428, 4, 86),
+        (432, 4, 88), (436, 4, 84), (440, 6, 80),
+        (448, 2, 81), (450, 2, 84), (452, 4, 88), (456, 4, 86), (460, 4, 83),
+        (464, 2, 84), (466, 2, 81), (468, 4, 77), (472, 6, 81),
+        (480, 4, 83), (484, 4, 80), (488, 4, 83), (492, 4, 86),
+        (496, 8, 81), (504, 4, 80), (508, 4, 76),
+    ]
+    tb.add_voice(melody, style="oboe", amp=0.145, echo_steps=3, echo_gain=0.22)
+
+    # 4. Crystalline Celesta Counter-Chimes (A', B, C)
+    celesta = [
+        (136, 4, 84), (152, 4, 79), (168, 4, 81), (184, 4, 76),
+        (200, 4, 79), (216, 4, 77), (232, 4, 76), (248, 4, 76),
+        (264, 6, 81), (280, 6, 83), (296, 6, 79), (312, 6, 76),
+        (328, 6, 77), (344, 6, 83), (360, 6, 84), (376, 6, 80),
+        (388, 4, 84), (404, 4, 81), (420, 4, 77), (436, 4, 79),
+        (452, 4, 84), (468, 4, 81), (484, 4, 76), (496, 8, 84),
+    ]
+    tb.add_voice(celesta, style="celesta", amp=0.068, echo_steps=6, echo_gain=0.22)
+
+    # 5. Enchanted Tick-Tock & Bodhran Pulse
+    bodhran: List[Tuple[int, float]] = []
+    wood: List[Tuple[int, float]] = []
+    tamb: List[Tuple[int, float]] = []
+    for b in range(32):
+        base = b * 16
+        if 16 <= b < 20:  # weightless discovery bridge
+            bodhran.append((base, 0.65))
+            wood += [(base + 6, 0.65), (base + 12, 0.70)]
+        else:
+            bodhran += [(base, 0.95), (base + 10, 0.80)]
+            wood += [(base + 4, 0.85), (base + 12, 0.85)]
+            if b >= 8:
+                for o in (2, 6, 10, 14):
+                    tamb.append((base + o, 0.65 if o % 4 == 2 else 0.85))
+            if b in (15, 23, 31):
+                wood += [(base + 13, 0.60), (base + 14, 0.78), (base + 15, 0.92)]
+    tb.add_bodhran(bodhran, f_base=60.0, amp=0.155)
+    tb.add_woodblock(wood, freq=780.0, amp=0.052)
+    tb.add_tambourine(tamb, amp=0.026)
+    return tb.master(cutoff_hz=4600.0)
+
+
+def generate_bgm_dungeon() -> List[float]:
+    """
+    Track 3 ("DUNGEON" / bgm_twilight.wav): 24-bar torchlit RPG sanctuary (~61.3s at 94 BPM).
+      A (bars  0-7):  Em9 | Cmaj7 | Am7 | B7->Em | Em9 | D6 | Cmaj7 | B7
+      B (bars  8-15): Hopeful G-major torchlit sanctuary bridge: G | D | Em | Bm | C | G | Am7 | B7
+      C (bars 16-23): Resonant layered reprise with soaring flute, celesta halo, and ceremonial drum
+    """
+    tb = RpgTrackBuilder(bpm=94.0, total_steps=24 * 16, steps_per_beat=4, seed=7409)
+
+    Em9   = [52, 59, 62, 66, 67]
+    Cmaj7 = [48, 55, 59, 64]
+    Am7   = [45, 52, 55, 60]
+    B7    = [47, 51, 57, 59]
+    Em    = [52, 55, 59, 64]
+    D6    = [50, 57, 59, 66]
+    G     = [55, 59, 62, 67]
+    D     = [50, 57, 62, 66]
+    Bm    = [47, 54, 59, 62]
+
+    # 1. Warm Sanctuary Strings Pad (all 24 bars)
+    pad_bars = [
+        # A (0-7)
+        (0, 16, Em9), (16, 16, Cmaj7), (32, 16, Am7), (48, 8, B7), (56, 8, Em),
+        (64, 16, Em9), (80, 16, D6), (96, 16, Cmaj7), (112, 16, B7),
+        # B (8-15): hopeful G-major sanctuary lift
+        (128, 16, G), (144, 16, D), (160, 16, Em9), (176, 16, Bm),
+        (192, 16, Cmaj7), (208, 16, G), (224, 16, Am7), (240, 16, B7),
+        # C (16-23): resonant noble climax
+        (256, 16, Em9), (272, 16, Cmaj7), (288, 16, D), (304, 16, G),
+        (320, 16, Am7), (336, 16, Cmaj7), (352, 16, B7), (368, 16, Em),
+    ]
+    tb.add_chords(pad_bars, style="strings", amp=0.068)
+
+    # 2. Gentle Flowing Harp Arpeggio (all 24 bars)
+    arp_defs = [
+        [64, 67, 71, 74, 71, 67, 74, 71], [60, 64, 67, 71, 72, 71, 67, 64],
+        [57, 60, 64, 67, 72, 67, 64, 60], [59, 63, 66, 71, 64, 67, 71, 67],
+        [64, 67, 71, 74, 76, 74, 71, 67], [62, 66, 69, 71, 74, 71, 69, 66],
+        [60, 64, 67, 71, 76, 71, 67, 64], [59, 63, 66, 71, 75, 71, 66, 63],
+        # B (8-15)
+        [62, 67, 71, 74, 79, 74, 71, 67], [62, 66, 69, 74, 78, 74, 69, 66],
+        [64, 67, 71, 74, 76, 74, 71, 67], [59, 62, 66, 71, 74, 71, 66, 62],
+        [60, 64, 67, 72, 76, 72, 67, 64], [62, 67, 71, 74, 79, 74, 71, 67],
+        [60, 64, 69, 72, 76, 72, 69, 64], [59, 63, 66, 71, 75, 71, 66, 63],
+        # C (16-23)
+        [64, 67, 71, 74, 79, 76, 74, 71], [60, 64, 67, 71, 76, 72, 71, 67],
+        [62, 66, 69, 74, 78, 74, 69, 66], [62, 67, 71, 74, 79, 74, 71, 67],
+        [60, 64, 69, 72, 76, 72, 69, 64], [60, 64, 67, 72, 76, 74, 71, 67],
+        [59, 63, 66, 71, 75, 74, 71, 66], [64, 67, 71, 76, 71, 67, 64, 67],
+    ]
+    arp_notes: List[Tuple[int, int, int]] = []
+    for b, seq in enumerate(arp_defs):
+        for i, m in enumerate(seq):
+            arp_notes.append((b * 16 + i * 2, 2, m))
+    tb.add_voice(arp_notes, style="harp", amp=0.062, echo_steps=3, echo_gain=0.14)
+
+    # 3. Deep Sanctuary Cello Bass (24 bars)
+    bass_pairs = [
+        (52, 47), (48, 43), (45, 48), (47, 52),
+        (52, 47), (50, 45), (48, 43), (47, 42),
+        (43, 50), (50, 45), (52, 47), (47, 42),
+        (48, 43), (43, 50), (45, 48), (47, 42),
+        (52, 47), (48, 43), (50, 45), (43, 50),
+        (45, 52), (48, 43), (47, 42), (52, 47),
+    ]
+    bass: List[Tuple[int, int, int]] = []
+    for b, (n1, n2) in enumerate(bass_pairs):
+        bass += [(b * 16, 10, n1), (b * 16 + 10, 6, n2)]
+    tb.add_bass(bass, amp=0.22, decay_rate=1.05)
+
+    # 4. Expressive Torchlit Flute Melody (24 bars)
+    melody = [
+        # A (0-7)
+        (0, 4, 76), (4, 4, 79), (8, 6, 83), (14, 2, 79),
+        (16, 4, 78), (20, 4, 76), (24, 8, 71),
+        (32, 2, 76), (34, 2, 78), (36, 4, 79), (40, 6, 84), (46, 2, 83),
+        (48, 4, 79), (52, 4, 78), (56, 8, 76),
+        (64, 4, 79), (68, 4, 83), (72, 6, 86), (78, 2, 83),
+        (80, 4, 81), (84, 4, 78), (88, 8, 74),
+        (96, 4, 76), (100, 4, 79), (104, 6, 83), (110, 2, 79),
+        (112, 8, 78), (120, 6, 75),
+        # B (8-15): warm hopeful G-major sanctuary bridge
+        (128, 6, 83), (134, 2, 86), (136, 4, 88), (140, 4, 86),
+        (144, 6, 81), (150, 2, 83), (152, 8, 86),
+        (160, 6, 83), (166, 2, 81), (168, 4, 79), (172, 4, 76),
+        (176, 8, 78), (184, 6, 74),
+        (192, 6, 79), (198, 2, 81), (200, 4, 84), (204, 4, 83),
+        (208, 6, 86), (214, 2, 83), (216, 8, 79),
+        (224, 4, 81), (228, 4, 84), (232, 4, 83), (236, 4, 81),
+        (240, 8, 78), (248, 6, 83),
+        # C (16-23): soaring noble reprise
+        (256, 6, 88), (262, 2, 86), (264, 4, 83), (268, 4, 79),
+        (272, 6, 84), (278, 2, 83), (280, 8, 79),
+        (288, 6, 81), (294, 2, 83), (296, 4, 86), (300, 4, 81),
+        (304, 8, 83), (312, 6, 79),
+        (320, 4, 81), (324, 4, 84), (328, 6, 88), (334, 2, 86),
+        (336, 4, 84), (340, 4, 83), (344, 8, 79),
+        (352, 6, 78), (358, 2, 79), (360, 4, 81), (364, 4, 78),
+        (368, 12, 76),
+    ]
+    tb.add_voice(melody, style="flute", amp=0.148, echo_steps=6, echo_gain=0.26)
+
+    # 5. Sparkling Celesta Sanctuary Halo (B & C)
+    celesta = [
+        (136, 6, 79), (152, 6, 78), (168, 6, 76), (184, 6, 74),
+        (200, 6, 76), (216, 6, 74), (232, 6, 76), (248, 6, 75),
+        (264, 6, 79), (280, 6, 76), (296, 6, 78), (312, 6, 74),
+        (328, 6, 81), (344, 6, 76), (360, 6, 75), (372, 10, 79),
+    ]
+    tb.add_voice(celesta, style="celesta", amp=0.068, echo_steps=6, echo_gain=0.25)
+
+    # 6. Sparse Ceremonial Frame-Drum & Soft Chime Accents
+    bodhran: List[Tuple[int, float]] = []
+    tamb: List[Tuple[int, float]] = []
+    for b in range(24):
+        base = b * 16
+        bodhran.append((base, 0.85 if b < 16 else 1.0))
+        if b >= 8:
+            bodhran.append((base + 10, 0.65))
+            tamb.append((base + 8, 0.55 if b < 16 else 0.72))
+    tb.add_bodhran(bodhran, f_base=56.0, amp=0.145)
+    tb.add_tambourine(tamb, amp=0.024)
+    return tb.master(cutoff_hz=3800.0)
 
 
 def build_all_audio() -> None:
-    # Track 0: POTION (D-minor / F-major bouncy 16-bit RPG Item Shop theme!)
-    mel0 = [
-        (74, 0.5), (77, 0.5), (81, 0.5), (86, 0.5), (84, 1.0), (81, 1.0),
-        (79, 0.5), (77, 0.5), (76, 0.5), (77, 0.5), (79, 1.5), (0, 0.5),
-        (81, 0.5), (84, 0.5), (86, 0.5), (84, 0.5), (81, 1.0), (77, 1.0),
-        (76, 0.5), (79, 0.5), (77, 0.5), (76, 0.5), (74, 1.5), (0, 0.5),
-    ]
-    bass0 = [
-        (50, 1.0), (57, 1.0), (53, 1.0), (60, 1.0),
-        (55, 1.0), (52, 1.0), (57, 2.0),
-        (53, 1.0), (57, 1.0), (58, 1.0), (53, 1.0),
-        (55, 1.0), (57, 1.0), (50, 2.0),
-    ]
-    chords0 = [
-        ([62, 65, 69], 2.0), ([65, 69, 72], 2.0),
-        ([67, 70, 74], 2.0), ([64, 69, 73], 2.0),
-        ([65, 69, 72], 2.0), ([62, 65, 70], 2.0),
-        ([64, 67, 69], 2.0), ([62, 65, 69], 2.0),
-    ]
-    write_wav(os.path.join(ASSETS_DIR, "bgm_orchard.wav"), render_bgm_track(116, mel0, bass0, chords0, 0.125))
-
-    # Track 1: TAVERN (G-major jaunty 3/4 medieval fantasy waltz!)
-    mel1 = [
-        (79, 1.5), (83, 0.5), (86, 1.0), (83, 1.0), (81, 1.0), (79, 1.0),
-        (76, 1.5), (79, 0.5), (81, 1.0), (74, 2.0), (0, 1.0),
-        (83, 1.5), (86, 0.5), (88, 1.0), (86, 1.0), (83, 1.0), (81, 1.0),
-        (79, 1.0), (81, 1.0), (78, 1.0), (79, 2.0), (0, 1.0),
-    ]
-    bass1 = [
-        (43, 3.0), (47, 3.0), (48, 3.0), (50, 3.0),
-        (43, 3.0), (48, 3.0), (50, 3.0), (43, 3.0),
-    ]
-    chords1 = [
-        ([59, 62, 67], 3.0), ([59, 62, 67], 3.0),
-        ([60, 64, 67], 3.0), ([62, 66, 69], 3.0),
-        ([59, 62, 67], 3.0), ([60, 64, 67], 3.0),
-        ([62, 66, 69], 3.0), ([59, 62, 67], 3.0),
-    ]
-    write_wav(os.path.join(ASSETS_DIR, "bgm_peach.wav"), render_bgm_track(132, mel1, bass1, chords1, 0.25))
-
-    # Track 2: ARCANE (A-minor mysterious sparkling alchemy lab groove!)
-    mel2 = [
-        (81, 0.5), (84, 0.5), (88, 1.0), (86, 0.5), (84, 0.5), (83, 1.0),
-        (79, 0.5), (83, 0.5), (86, 1.0), (84, 1.5), (0, 0.5),
-        (77, 0.5), (81, 0.5), (84, 0.5), (88, 0.5), (86, 1.0), (83, 1.0),
-        (81, 0.5), (79, 0.5), (76, 0.5), (79, 0.5), (81, 1.5), (0, 0.5),
-    ]
-    bass2 = [
-        (45, 1.0), (52, 1.0), (48, 1.0), (55, 1.0),
-        (43, 1.0), (50, 1.0), (48, 2.0),
-        (41, 1.0), (48, 1.0), (43, 1.0), (50, 1.0),
-        (40, 1.0), (47, 1.0), (45, 2.0),
-    ]
-    chords2 = [
-        ([60, 64, 69], 4.0),
-        ([59, 62, 67], 2.0), ([60, 64, 67], 2.0),
-        ([60, 65, 69], 2.0), ([59, 62, 67], 2.0),
-        ([59, 64, 68], 2.0), ([60, 64, 69], 2.0),
-    ]
-    write_wav(os.path.join(ASSETS_DIR, "bgm_melon.wav"), render_bgm_track(114, mel2, bass2, chords2, 0.50))
-
-    # Track 3: DUNGEON (E-minor chill torchlit sanctuary chords)
-    mel3 = [
-        (76, 1.0), (79, 1.0), (83, 1.5), (79, 0.5),
-        (78, 1.0), (76, 1.0), (71, 2.0),
-        (76, 0.5), (78, 0.5), (79, 1.0), (84, 1.5), (83, 0.5),
-        (79, 1.0), (78, 1.0), (76, 2.0),
-    ]
-    bass3 = [
-        (52, 2.0), (47, 2.0), (48, 2.0), (47, 2.0),
-        (45, 2.0), (48, 2.0), (47, 2.0), (52, 2.0),
-    ]
-    chords3 = [
-        ([64, 67, 71, 74], 4.0),
-        ([60, 64, 67, 71], 4.0),
-        ([57, 60, 64, 67], 4.0),
-        ([59, 63, 66, 71], 2.0), ([64, 67, 71], 2.0),
-    ]
-    write_wav(os.path.join(ASSETS_DIR, "bgm_twilight.wav"), render_bgm_track(90, mel3, bass3, chords3, 0.50))
+    write_wav(os.path.join(ASSETS_DIR, "bgm_orchard.wav"), generate_bgm_potion(), peak=0.88)
+    write_wav(os.path.join(ASSETS_DIR, "bgm_peach.wav"), generate_bgm_tavern(), peak=0.88)
+    write_wav(os.path.join(ASSETS_DIR, "bgm_melon.wav"), generate_bgm_arcane(), peak=0.88)
+    write_wav(os.path.join(ASSETS_DIR, "bgm_twilight.wav"), generate_bgm_dungeon(), peak=0.88)
 
     # Phase-clean, click-free tactile Alchemy SFX!
     write_wav(os.path.join(ASSETS_DIR, "sfx_move.wav"), synth_sweep(0.036, 700.0, 650.0, 65.0, osc_triangle))
