@@ -30,8 +30,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Run suika_core tests
-        working-directory: suika_core
+      - name: Run slime_core tests
+        working-directory: slime_core
         run: cargo test
 
       - uses: dtolnay/rust-toolchain@master
@@ -41,10 +41,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: suika_gba
+          workspaces: slime_gba
 
       - name: Build release GBA ELF
-        working-directory: suika_gba
+        working-directory: slime_gba
         run: cargo build --release
 
       - name: Install agb-gbafix
@@ -52,7 +52,7 @@ jobs:
 
       - name: Package & verify slime-lab.gba
         run: |
-          agb-gbafix suika_gba/target/thumbv4t-none-eabi/release/suika_gba \
+          agb-gbafix slime_gba/target/thumbv4t-none-eabi/release/slime_gba \
             -p -t SLIMELAB -c ASLB -m 01 -o slime-lab.gba
           python3 tools/verify_rom_header.py slime-lab.gba
           sha256sum slime-lab.gba > slime-lab.gba.sha256

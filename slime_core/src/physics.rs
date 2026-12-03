@@ -15,15 +15,15 @@ use crate::fruits::{
 use crate::rng::XorShift32;
 use crate::save::{SavedFruit, SavedRun};
 
-/// Interior cauldron dimensions in whole pixels (`120 x 120` px inside iron walls).
-pub const JAR_WIDTH_PX: i32 = 120;
+/// Interior cauldron dimensions in whole pixels (`208 x 120` px inside iron walls).
+pub const JAR_WIDTH_PX: i32 = 208;
 pub const JAR_HEIGHT_PX: i32 = 120;
 
 pub const JAR_WIDTH_FP: i32 = JAR_WIDTH_PX << FP_SHIFT;
 pub const JAR_HEIGHT_FP: i32 = JAR_HEIGHT_PX << FP_SHIFT;
 
-/// Dropper spawn height above the cauldron rim (local Y = -10 px -> screen Y = 22 px).
-pub const DROP_SPAWN_Y_FP: i32 = -10 << FP_SHIFT;
+/// Dropper spawn height above the cauldron rim (local Y = -7 px -> screen Y = 25 px).
+pub const DROP_SPAWN_Y_FP: i32 = -7 << FP_SHIFT;
 
 /// Overflow danger threshold (local jar Y = 6 px; top edge above this counts as overflowing).
 pub const DANGER_LINE_Y_FP: i32 = 6 << FP_SHIFT;
@@ -56,7 +56,7 @@ pub const DANGER_LIMIT_FRAMES: u16 = 135;
 pub const COMBO_WINDOW_FRAMES: u8 = 50;
 
 /// Dropper horizontal speed in Q8.8 px/frame (normal vs precision slow-aim).
-pub const DROPPER_SPEED_FAST_FP: i32 = 460; // ~1.80 px/frame
+pub const DROPPER_SPEED_FAST_FP: i32 = 560; // ~2.19 px/frame across 208 px cauldron
 pub const DROPPER_SPEED_SLOW_FP: i32 = 180; // ~0.70 px/frame
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

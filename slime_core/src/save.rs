@@ -1,4 +1,4 @@
-//! Persistent save data structures serialized via OmniBuf (`proto/suika/v1/save.proto`).
+//! Persistent save data structures serialized via OmniBuf (`proto/slime/v1/save.proto`).
 
 use crate::physics::GameState;
 use crate::{MAX_FRUITS, SAVE_VERSION};
@@ -27,7 +27,7 @@ impl SavedFruit {
     };
 }
 
-/// Snapshot of an in-progress Suika run for mid-game SRAM resume.
+/// Snapshot of an in-progress Slime Lab run for mid-game SRAM resume.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedRun {
     pub fruits: [SavedFruit; MAX_FRUITS],

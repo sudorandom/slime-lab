@@ -31,5 +31,5 @@ pub static SFX_BOUNCE: SoundData = agb::include_wav!("assets/sfx_bounce.wav");
 pub static SFX_MERGE_LOW: SoundData = agb::include_wav!("assets/sfx_merge_low.wav");
 pub static SFX_MERGE_MID: SoundData = agb::include_wav!("assets/sfx_merge_mid.wav");
 pub static SFX_MERGE_HIGH: SoundData = agb::include_wav!("assets/sfx_merge_high.wav");
-pub static SFX_SUIKA: SoundData = agb::include_wav!("assets/sfx_suika.wav");
+pub static SFX_KING: SoundData = agb::include_wav!("assets/sfx_king.wav");
 pub static SFX_GAMEOVER: SoundData = agb::include_wav!("assets/sfx_gameover.wav");

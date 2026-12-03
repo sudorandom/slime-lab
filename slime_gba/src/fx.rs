@@ -1,7 +1,7 @@
 //! Cozy visual polish: fixed-pool sparkle/confetti particles, merge bursts,
 //! popup badges, subtle screen shake, cloud blink, and rolling score counter.
 
-use suika_core::{MergeEvent, XorShift32, MAX_TIER};
+use slime_core::{MergeEvent, XorShift32, JAR_WIDTH_PX, MAX_TIER};
 
 use crate::tile_ids;
 
@@ -175,7 +175,7 @@ impl FxState {
 
         // Celebratory popup badge for notable merges, combos, crown cake, or new best
         let badge_frame = if ev.is_double_crown || ev.new_tier >= MAX_TIER {
-            Some(tile_ids::SPR_BADGE_SUIKA)
+            Some(tile_ids::SPR_BADGE_KING)
         } else if celebrate_new_best {
             Some(tile_ids::SPR_BADGE_BEST)
         } else if ev.new_tier == 9 {
@@ -194,7 +194,7 @@ impl FxState {
             self.badge = PopupBadge {
                 active: true,
                 frame_idx,
-                x: (jar_px_x + ev.x_px - 16).clamp(jar_px_x + 4, jar_px_x + 84),
+                x: (jar_px_x + ev.x_px - 16).clamp(jar_px_x + 4, jar_px_x + JAR_WIDTH_PX - 36),
                 y_fp: ((jar_px_y + ev.y_px - 14).clamp(jar_px_y + 4, jar_px_y + 92)) << 8,
                 timer: 48,
             };

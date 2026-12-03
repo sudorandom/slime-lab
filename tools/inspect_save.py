@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the active OmniBuf save packet from a Suika GBA `.sav` (agb_save SRAM)
+"""Extract the active OmniBuf save packet from a Slime Lab GBA `.sav` (agb_save SRAM)
 file and decode it via the `omnibuf` CLI (both blind and schema-aware via buf descriptor).
 """
 
@@ -99,7 +99,7 @@ def extract_omnibuf_packet(sav_bytes: bytes) -> bytes:
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("Usage: inspect_save.py <path/to/suika-gba.sav> [jq-filter]", file=sys.stderr)
+        print("Usage: inspect_save.py <path/to/slime-lab.sav> [jq-filter]", file=sys.stderr)
         return 1
 
     sav_path = sys.argv[1]
@@ -115,7 +115,7 @@ def main() -> int:
 
     cmd = ["omnibuf", "decode"]
     if os.path.exists(desc_path):
-        cmd += ["-s", desc_path, "-t", "suika.v1.SaveData"]
+        cmd += ["-s", desc_path, "-t", "slime.v1.SaveData"]
     if jq_filter:
         cmd += ["-q", jq_filter]
 

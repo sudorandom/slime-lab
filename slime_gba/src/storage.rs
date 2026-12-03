@@ -1,5 +1,5 @@
 //! Battery-backed 32KiB SRAM persistence storing self-describing OmniBuf v1 packets
-//! (`proto/suika/v1/save.proto`) inside `agb::save::SaveSlotManager` for crash-safe
+//! (`proto/slime/v1/save.proto`) inside `agb::save::SaveSlotManager` for crash-safe
 //! ghost-slot recovery, CRC protection, and schema-evolvable saves.
 
 extern crate alloc;
@@ -7,12 +7,12 @@ extern crate alloc;
 use agb::save::{SaveManager, SaveSlotManager};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use suika_core::{
+use slime_core::{
     decode_save_data, encode_save_data, SaveData, BGM_TRACK_COUNT, MAX_SAVE_PACKET_LEN,
 };
 
-/// Unique 32-byte save identifier for Suika GBA OmniBuf saves.
-const SAVE_MAGIC: [u8; 32] = *b"SUIKAGBA_OMNIBUF_SAVE_V01_000000";
+/// Unique 32-byte save identifier for Slime Lab GBA OmniBuf saves.
+const SAVE_MAGIC: [u8; 32] = *b"SLIMELAB_OMNIBUF_SAVE_V01_000000";
 
 pub struct Storage {
     slots: Option<SaveSlotManager<()>>,

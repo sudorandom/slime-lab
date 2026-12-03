@@ -10,7 +10,7 @@ use agb::display::{
     tiled::{RegularBackground, RegularBackgroundSize, TileFormat, TileSetting},
     GraphicsFrame, Priority,
 };
-use suika_core::{
+use slime_core::{
     fruit_def, GameState, SaveData, BGM_TRACK_COUNT, JAR_HEIGHT_PX, JAR_WIDTH_PX, NUM_TIERS,
 };
 
@@ -25,22 +25,18 @@ const CACHE_LEN: usize = (SCREEN_TILES_W * SCREEN_TILES_H) as usize;
 const TILE_BLANK: u16 = 0xFFFE;
 const TILE_UNKNOWN: u16 = 0xFFFF;
 
-/// Jar interior top-left coordinates (`120x120` px = `15x15` tiles inside wooden walls).
+/// Cauldron interior dimensions in tiles (`26x15` tiles = `208x120` px inside iron walls).
+pub const JAR_TILES_W: i32 = JAR_WIDTH_PX / 8; // 26
+pub const JAR_TILES_H: i32 = JAR_HEIGHT_PX / 8; // 15
+
+/// Cauldron interior top-left coordinates (`208x120` px centered across the 240x160 GBA screen).
 pub const JAR_TILE_X: i32 = 2;
 pub const JAR_TILE_Y: i32 = 4;
 pub const JAR_PX_X: i32 = JAR_TILE_X * 8; // 16
 pub const JAR_PX_Y: i32 = JAR_TILE_Y * 8; // 32
 
 /// Screen Y center of the held slime waiting beneath the wizard hat above the cauldron.
-pub const HELD_FRUIT_SCREEN_Y: i32 = JAR_PX_Y - 10; // 22
-
-/// Right sidebar origin (`10` tiles = `80` px wide, `x = 19..=28`).
-const SIDEBAR_X: i32 = 19;
-const SIDEBAR_W: i32 = 10;
-
-/// Center of the recessed NEXT treat preview well in screen pixels.
-const NEXT_WELL_CENTER_X: i32 = (SIDEBAR_X + 5) * 8; // 192
-const NEXT_WELL_CENTER_Y: i32 = 10 * 8; // 80
+pub const HELD_FRUIT_SCREEN_Y: i32 = JAR_PX_Y - 7; // 25
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenMode {
@@ -302,7 +298,7 @@ impl Renderer {
     }
 
     // =========================================================================
-    // Active Gameplay Background, Bakery Jar & Sidebar HUD
+    // Active Gameplay Background, Full-Width Cauldron & Slim Top HUD
     // =========================================================================
 
     pub fn draw_play_static(&mut self) {
@@ -328,13 +324,13 @@ impl Renderer {
             }
         }
 
-        for x in JAR_TILE_X..(JAR_TILE_X + 15) {
+        let left_wall = JAR_TILE_X - 1;
+        let right_wall = JAR_TILE_X + JAR_TILES_W;
+        let bot_wall = JAR_TILE_Y + JAR_TILES_H;
+
+        for x in JAR_TILE_X..right_wall {
             self.bg_back.set_tile(x, 1, tile_ids::DROPPER_RAIL);
         }
-
-        let left_wall = JAR_TILE_X - 1;
-        let right_wall = JAR_TILE_X + 15;
-        let bot_wall = JAR_TILE_Y + 15;
 
         for y in JAR_TILE_Y..bot_wall {
             for x in JAR_TILE_X..right_wall {
@@ -369,56 +365,10 @@ impl Renderer {
             self.bg_jar.set_tile(x, bot_wall, tile_ids::JAR_FLOOR);
         }
 
-        // Right Sidebar Cards
-        draw_nine_slice(
-            &mut self.bg_ui,
-            SIDEBAR_X,
-            1,
-            SIDEBAR_W,
-            3,
-            &tile_ids::CARD_FRAME,
-        );
-        draw_text_soft(&mut self.bg_ui, SIDEBAR_X + 1, 1, "SCORE");
-
-        draw_nine_slice(
-            &mut self.bg_ui,
-            SIDEBAR_X,
-            4,
-            SIDEBAR_W,
-            3,
-            &tile_ids::CARD_FRAME,
-        );
-        self.bg_ui
-            .set_tile(SIDEBAR_X + 1, 4, tile_ids::ICON_CROWN_CARD);
-        draw_text_soft(&mut self.bg_ui, SIDEBAR_X + 2, 4, "BEST");
-
-        draw_nine_slice(
-            &mut self.bg_ui,
-            SIDEBAR_X,
-            7,
-            SIDEBAR_W,
-            6,
-            &tile_ids::CARD_FRAME,
-        );
-        draw_text_soft(&mut self.bg_ui, SIDEBAR_X + 3, 7, "NEXT");
-        draw_nine_slice(
-            &mut self.bg_ui,
-            SIDEBAR_X + 3,
-            8,
-            4,
-            4,
-            &tile_ids::WELL_FRAME,
-        );
-
-        draw_nine_slice(
-            &mut self.bg_ui,
-            SIDEBAR_X,
-            13,
-            SIDEBAR_W,
-            7,
-            &tile_ids::CARD_FRAME,
-        );
-        draw_text_soft(&mut self.bg_ui, SIDEBAR_X + 2, 13, "SLIMES");
+        // Slim 1-row (8 px) top HUD bar backdrop
+        for x in 0..SCREEN_TILES_W {
+            self.bg_ui.set_tile(x, 0, tile_ids::SOLID_CREAM_CARD);
+        }
     }
 
     pub fn draw_play_dynamic(
@@ -431,26 +381,53 @@ impl Renderer {
         let (sx, sy) = fx.shake_offset();
         self.bg_jar.set_scroll_pos((sx, sy));
 
-        // Single-pass top bar write (zero VRAM tilemap churn on unchanged frames!).
-        let mut top_row = [TILE_BLANK; 19];
+        // Single-pass 1-row (8 px) top HUD bar write (zero VRAM churn on unchanged frames).
+        // Layout across 30 tiles:
+        //   [1..=5] SCORE  [7..=12] score   [14..=21] crown+best / CHAIN / BOIL OVER   [24..=27] NEXT [28] icon
+        let mut top_row = [tile_ids::SOLID_CREAM_CARD as u16; SCREEN_TILES_W as usize];
+
         if track_toast_timer > 0 {
-            top_row[1] = tile_ids::ICON_MUSIC_BG as u16;
             for (i, &b) in bgm_toast_label(save).as_bytes().iter().enumerate() {
-                if 2 + i < top_row.len() {
-                    top_row[2 + i] = tile_ids::font_dark(b) as u16;
-                }
-            }
-        } else if game.danger_timer > 0 {
-            if (fx.tick / 10).is_multiple_of(2) {
-                for (i, &b) in b"! BOIL OVER !".iter().enumerate() {
-                    top_row[3 + i] = tile_ids::font_dark(b) as u16;
+                if 1 + i < 23 {
+                    top_row[1 + i] = tile_ids::font_card(b) as u16;
                 }
             }
         } else {
-            for (i, &b) in b"SLIME LAB".iter().enumerate() {
-                top_row[2 + i] = tile_ids::font_dark(b) as u16;
+            for (i, &b) in b"SCORE".iter().enumerate() {
+                top_row[1 + i] = tile_ids::font_soft(b) as u16;
+            }
+            let (score_digits, score_len) = format_u32_digits(fx.displayed_score);
+            for i in 0..score_len.min(6) {
+                top_row[7 + i] = tile_ids::font_card(score_digits[score_len - 1 - i]) as u16;
+            }
+
+            if game.danger_timer > 0 {
+                if (fx.tick / 10).is_multiple_of(2) {
+                    for (i, &b) in b"BOIL OVER".iter().enumerate() {
+                        top_row[13 + i] = tile_ids::font_pill(b) as u16;
+                    }
+                }
+            } else if game.combo >= 2 && game.combo_timer > 0 {
+                for (i, &b) in b"CHAIN X".iter().enumerate() {
+                    top_row[14 + i] = tile_ids::font_card(b) as u16;
+                }
+                top_row[21] = tile_ids::font_card(b'0' + (game.combo.min(9) as u8)) as u16;
+            } else {
+                top_row[14] = tile_ids::ICON_CROWN_CARD as u16;
+                let best = game.high_score.max(save.high_score);
+                let (best_digits, best_len) = format_u32_digits(best);
+                for i in 0..best_len.min(6) {
+                    top_row[15 + i] = tile_ids::font_card(best_digits[best_len - 1 - i]) as u16;
+                }
             }
         }
+
+        // Right-aligned compact NEXT indicator + highlighted 8x8 slime icon
+        for (i, &b) in b"NEXT".iter().enumerate() {
+            top_row[24 + i] = tile_ids::font_soft(b) as u16;
+        }
+        top_row[28] = tile_ids::mini_fruit_tile(game.next_tier, true) as u16;
+
         for (x, &cell) in top_row.iter().enumerate() {
             self.bg_ui.write_cell(x as i32, 0, cell);
         }
@@ -464,66 +441,8 @@ impl Renderer {
         } else {
             tile_ids::JAR_DANGER_NORMAL
         };
-        for x in JAR_TILE_X..(JAR_TILE_X + 15) {
+        for x in JAR_TILE_X..(JAR_TILE_X + JAR_TILES_W) {
             self.bg_jar.set_tile(x, JAR_TILE_Y, danger_tile);
-        }
-
-        draw_u32_card_right(
-            &mut self.bg_ui,
-            SIDEBAR_X + 1,
-            SIDEBAR_X + 8,
-            2,
-            fx.displayed_score,
-        );
-        draw_u32_card_right(
-            &mut self.bg_ui,
-            SIDEBAR_X + 1,
-            SIDEBAR_X + 8,
-            5,
-            game.high_score.max(save.high_score),
-        );
-
-        // Evolution Chain mini-icons
-        for tier in 0..6u8 {
-            let hi = tier == game.max_tier;
-            self.bg_ui.set_tile(
-                SIDEBAR_X + 2 + tier as i32,
-                15,
-                tile_ids::mini_fruit_tile(tier, hi),
-            );
-        }
-        for tier in 6..11u8 {
-            let hi = tier == game.max_tier;
-            self.bg_ui.set_tile(
-                SIDEBAR_X + 2 + (tier - 6) as i32,
-                16,
-                tile_ids::mini_fruit_tile(tier, hi),
-            );
-        }
-        self.bg_ui
-            .set_tile(SIDEBAR_X + 7, 16, tile_ids::ICON_SUIKA_CARD);
-
-        // Single-pass row 18 write (zero VRAM churn when combo/kings unchanged!).
-        let mut bot_row = [tile_ids::SOLID_CREAM_CARD as u16; 8];
-        if game.combo >= 2 && game.combo_timer > 0 {
-            for (i, &b) in b"CHAIN".iter().enumerate() {
-                bot_row[i] = tile_ids::font_card(b) as u16;
-            }
-            bot_row[6] = tile_ids::font_card(b'X') as u16;
-            bot_row[7] = tile_ids::font_card(b'0' + (game.combo.min(9) as u8)) as u16;
-        } else {
-            bot_row[0] = tile_ids::ICON_SUIKA_CARD as u16;
-            bot_row[1] = tile_ids::font_soft(b'X') as u16;
-            let (digits, len) = format_u32_digits(game.crowns);
-            for (i, &ch) in digits.iter().enumerate().take(len) {
-                if 7 >= i {
-                    bot_row[7 - i] = tile_ids::font_card(ch) as u16;
-                }
-            }
-        }
-        for (i, &cell) in bot_row.iter().enumerate() {
-            self.bg_ui
-                .set_tile(SIDEBAR_X + 1 + i as i32, 18, cell as usize);
         }
     }
 
@@ -685,7 +604,7 @@ impl Renderer {
             mx,
             mw,
             my + 6,
-            Some(tile_ids::ICON_SUIKA_CARD),
+            Some(tile_ids::ICON_KING_CARD),
             "KINGS",
             game.crowns,
         );
@@ -790,18 +709,7 @@ impl Renderer {
             obj.show(frame);
         }
 
-        // 3. Sidebar NEXT slime preview inside recessed crystal well
-        if mode == ScreenMode::Playing || mode == ScreenMode::Paused {
-            let next_idx = (game.next_tier as usize).min(NUM_TIERS - 1);
-            let half = tile_ids::fruit_sprite(game.next_tier).1;
-            let mut next_obj = Object::new(self.slime_vram[next_idx].clone());
-            next_obj
-                .set_pos((NEXT_WELL_CENTER_X - half, NEXT_WELL_CENTER_Y - half))
-                .set_priority(Priority::P1);
-            next_obj.show(frame);
-        }
-
-        // 4. Enchanted Wizard Hat + Held Slime + Vertical Dotted Aim Guide
+        // 3. Enchanted Wizard Hat + Held Slime + Vertical Dotted Aim Guide
         if mode == ScreenMode::Playing && !game.game_over {
             let drop_screen_x = JAR_PX_X + game.dropper_x_px();
             let cloud_frame = if fx.cloud_blink > 0 {
@@ -810,9 +718,9 @@ impl Renderer {
                 tile_ids::SPR_CLOUD_IDLE
             };
             let hat_y = if game.drop_cooldown == 0 {
-                (HELD_FRUIT_SCREEN_Y - fruit_def(game.current_tier).radius_px - 10).clamp(2, 8)
+                (HELD_FRUIT_SCREEN_Y - fruit_def(game.current_tier).radius_px - 9).clamp(7, 12)
             } else {
-                6
+                8
             };
             let mut cloud = Object::new(self.hat_vram[cloud_frame].clone());
             cloud
@@ -874,25 +782,6 @@ impl Renderer {
 // Low-level Single-Pass Tile Helpers
 // =============================================================================
 
-fn draw_nine_slice(bg: &mut CachedBg, x: i32, y: i32, w: i32, h: i32, slice: &NineSlice) {
-    for dy in 0..h {
-        for dx in 0..w {
-            let tile = match (dx == 0, dx == w - 1, dy == 0, dy == h - 1) {
-                (true, _, true, _) => slice.tl,
-                (_, true, true, _) => slice.tr,
-                (true, _, _, true) => slice.bl,
-                (_, true, _, true) => slice.br,
-                (_, _, true, _) => slice.t,
-                (_, _, _, true) => slice.b,
-                (true, _, _, _) => slice.l,
-                (_, true, _, _) => slice.r,
-                _ => slice.c,
-            };
-            bg.set_tile(x + dx, y + dy, tile);
-        }
-    }
-}
-
 fn draw_frame_border(bg: &mut CachedBg, x: i32, y: i32, w: i32, h: i32, slice: &NineSlice) {
     bg.set_tile(x, y, slice.tl);
     for dx in 1..(w - 1) {
@@ -925,12 +814,6 @@ fn draw_scrim_outside(bg: &mut CachedBg, mx: i32, my: i32, mw: i32, mh: i32) {
 fn draw_text_dark(bg: &mut CachedBg, x: i32, y: i32, text: &str) {
     for (i, &b) in text.as_bytes().iter().enumerate() {
         bg.set_tile(x + i as i32, y, tile_ids::font_dark(b));
-    }
-}
-
-fn draw_text_soft(bg: &mut CachedBg, x: i32, y: i32, text: &str) {
-    for (i, &b) in text.as_bytes().iter().enumerate() {
-        bg.set_tile(x + i as i32, y, tile_ids::font_soft(b));
     }
 }
 
@@ -1214,20 +1097,6 @@ fn format_u32_digits(mut val: u32) -> ([u8; 10], usize) {
         }
     }
     (buf, len)
-}
-
-fn draw_u32_card_right(bg: &mut CachedBg, left_x: i32, right_x: i32, y: i32, val: u32) {
-    let (buf, len) = format_u32_digits(val);
-    let first_digit_x = right_x - (len as i32) + 1;
-    for x in left_x..first_digit_x {
-        bg.set_tile(x, y, tile_ids::SOLID_CREAM_CARD);
-    }
-    for (i, &ch) in buf.iter().enumerate().take(len) {
-        let x = right_x - i as i32;
-        if x >= left_x {
-            bg.set_tile(x, y, tile_ids::font_card(ch));
-        }
-    }
 }
 
 fn bgm_value_label(save: &SaveData) -> &'static str {

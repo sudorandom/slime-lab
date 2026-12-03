@@ -12,7 +12,7 @@ mod tile_ids;
 
 use agb::input::{Button, ButtonController, Tri};
 use agb::Gba;
-use suika_core::{GameState, SaveData, MAX_TIER};
+use slime_core::{GameState, SaveData, MAX_TIER};
 
 use crate::assets::backgrounds;
 use crate::audio::{AudioPlayer, Sfx};

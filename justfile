@@ -1,10 +1,10 @@
 rom := "slime-lab.gba"
-elf := "suika_gba/target/thumbv4t-none-eabi/release/suika_gba"
+elf := "slime_gba/target/thumbv4t-none-eabi/release/slime_gba"
 
 # Run core tests and build the verified GBA ROM
 all: test rom
 
-# Lint proto/suika/v1/save.proto and rebuild proto/descriptor.pb with buf
+# Lint proto/slime/v1/save.proto and rebuild proto/descriptor.pb with buf
 proto:
     buf lint
     buf build -o proto/descriptor.pb
@@ -13,23 +13,23 @@ proto:
 assets:
     python3 tools/gen_assets.py
 
-# Check Rust formatting across suika_core and suika_gba
+# Check Rust formatting across slime_core and slime_gba
 fmt:
-    cd suika_core && cargo fmt --check
-    cd suika_gba && cargo fmt --check
+    cd slime_core && cargo fmt --check
+    cd slime_gba && cargo fmt --check
 
 # Run Clippy with warnings denied across both crates
 clippy:
-    cd suika_core && cargo clippy --all-targets -- -D warnings
-    cd suika_gba && cargo clippy --release -- -D warnings
+    cd slime_core && cargo clippy --all-targets -- -D warnings
+    cd slime_gba && cargo clippy --release -- -D warnings
 
 # Run core physics engine + OmniBuf wire conformance unit tests on host
 test:
-    cd suika_core && cargo test
+    cd slime_core && cargo test
 
 # Build release GBA ELF binary
 build:
-    cd suika_gba && cargo build --release
+    cd slime_gba && cargo build --release
 
 # Package and verify release GBA ROM (slime-lab.gba)
 rom: build
@@ -46,6 +46,6 @@ inspect-save sav="slime-lab.sav":
 
 # Clean build artifacts and generated ROMs
 clean:
-    cd suika_core && cargo clean
-    cd suika_gba && cargo clean
-    rm -f {{rom}} suika-gba.gba
+    cd slime_core && cargo clean
+    cd slime_gba && cargo clean
+    rm -f {{rom}}

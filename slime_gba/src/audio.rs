@@ -5,7 +5,7 @@
 
 use agb::fixnum::num;
 use agb::sound::mixer::{ChannelId, Frequency, Mixer, MixerController, SoundChannel, SoundData};
-use suika_core::BGM_TRACK_COUNT;
+use slime_core::BGM_TRACK_COUNT;
 
 use crate::assets;
 
@@ -178,7 +178,7 @@ impl<'gba> AudioPlayer<'gba> {
             Sfx::MergeLow => (assets::SFX_MERGE_LOW, num!(0.48)),
             Sfx::MergeMid => (assets::SFX_MERGE_MID, num!(0.50)),
             Sfx::MergeHigh => (assets::SFX_MERGE_HIGH, num!(0.54)),
-            Sfx::GrandPop => (assets::SFX_SUIKA, num!(0.58)),
+            Sfx::GrandPop => (assets::SFX_KING, num!(0.58)),
             Sfx::GameOver => (assets::SFX_GAMEOVER, num!(0.52)),
         };
 

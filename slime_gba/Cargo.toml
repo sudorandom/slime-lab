@@ -1,11 +1,11 @@
 [package]
-name = "suika_gba"
+name = "slime_gba"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
 agb = "0.25"
-suika_core = { path = "../suika_core" }
+slime_core = { path = "../slime_core" }
 
 [profile.dev]
 opt-level = 3

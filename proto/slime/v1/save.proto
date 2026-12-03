@@ -1,11 +1,11 @@
 syntax = "proto3";
 
-package suika.v1;
+package slime.v1;
 
 // A single fruit currently resting or moving inside the jar.
 message SavedFruit {
   uint32 tier = 1;
-  // Q8.8 fixed-point position inside the jar (0..120 px scaled by 256).
+  // Q8.8 fixed-point position inside the cauldron (0..208 px x 0..120 px scaled by 256).
   sint32 x_fp = 2;
   sint32 y_fp = 3;
   // Q8.8 fixed-point velocity in pixels per frame.
@@ -16,7 +16,7 @@ message SavedFruit {
   sint32 omega = 7;
 }
 
-// Snapshot of an in-progress Suika run for mid-game SRAM resume.
+// Snapshot of an in-progress Slime Lab run for mid-game SRAM resume.
 message SavedRun {
   repeated SavedFruit fruits = 1;
   uint32 current_tier = 2;

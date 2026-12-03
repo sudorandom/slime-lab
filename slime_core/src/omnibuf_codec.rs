@@ -1,5 +1,5 @@
 //! `#![no_std]`, zero-`alloc` OmniBuf Wire Specification v1 DRAFT-1 codec
-//! matching `proto/suika/v1/save.proto`.
+//! matching `proto/slime/v1/save.proto`.
 //!
 //! Emits self-describing OmniBuf packets (`Field #0` inline `SchemaMeta` +
 //! Prefix-Varint wire tags) so every GBA SRAM save can be inspected directly
@@ -10,7 +10,7 @@ use crate::fruits::{MAX_SPAWN_TIER, MAX_TIER};
 use crate::save::{SaveData, SavedFruit, SavedRun};
 use crate::{BGM_TRACK_COUNT, MAX_FRUITS};
 
-/// Generous fixed buffer size for encoding a self-describing `suika.v1.SaveData` packet
+/// Generous fixed buffer size for encoding a self-describing `slime.v1.SaveData` packet
 /// containing up to 48 slimes + Field #0 schema metadata.
 pub const MAX_SAVE_PACKET_LEN: usize = 2560;
 
@@ -257,7 +257,7 @@ impl<'a> Reader<'a> {
 }
 
 // =============================================================================
-// Field #0 Inline SchemaMeta (`suika.v1.SaveData`)
+// Field #0 Inline SchemaMeta (`slime.v1.SaveData`)
 // =============================================================================
 
 fn write_fields_map(w: &mut Writer<'_>, entries: &[(u32, &str)]) -> Option<()> {
@@ -275,7 +275,7 @@ fn write_fields_map(w: &mut Writer<'_>, entries: &[(u32, &str)]) -> Option<()> {
 
 fn write_field0_save_data(w: &mut Writer<'_>, include_active_run_child: bool) -> Option<()> {
     w.push_submsg(0, |w| {
-        w.push_string(1, "suika.v1.SaveData")?;
+        w.push_string(1, "slime.v1.SaveData")?;
         write_fields_map(
             w,
             &[
@@ -301,7 +301,7 @@ fn write_field0_save_data(w: &mut Writer<'_>, include_active_run_child: bool) ->
 
             w.push_varint(10)?;
             let run_meta_len = w.begin_len2()?;
-            w.push_string(1, "suika.v1.SavedRun")?;
+            w.push_string(1, "slime.v1.SavedRun")?;
             write_fields_map(
                 w,
                 &[
@@ -328,7 +328,7 @@ fn write_field0_save_data(w: &mut Writer<'_>, include_active_run_child: bool) ->
 
             w.push_varint(1)?;
             let fruit_meta_len = w.begin_len2()?;
-            w.push_string(1, "suika.v1.SavedFruit")?;
+            w.push_string(1, "slime.v1.SavedFruit")?;
             write_fields_map(
                 w,
                 &[
@@ -352,7 +352,7 @@ fn write_field0_save_data(w: &mut Writer<'_>, include_active_run_child: bool) ->
 }
 
 // =============================================================================
-// Encode / Decode `suika.v1.SaveData`
+// Encode / Decode `slime.v1.SaveData`
 // =============================================================================
 
 fn write_saved_fruit_body(w: &mut Writer<'_>, f: &SavedFruit) -> Option<()> {
@@ -393,7 +393,7 @@ fn write_saved_run_body(w: &mut Writer<'_>, run: &SavedRun) -> Option<()> {
 }
 
 /// Encodes `SaveData` as a self-describing OmniBuf v1 packet (`Field #0` + payload)
-/// conforming to `proto/suika/v1/save.proto`. Returns the written byte length.
+/// conforming to `proto/slime/v1/save.proto`. Returns the written byte length.
 pub fn encode_save_data(data: &SaveData, out: &mut [u8]) -> Option<usize> {
     encode_save_data_opts(data, out, true)
 }
@@ -509,7 +509,7 @@ fn decode_saved_run(bytes: &[u8]) -> Option<SavedRun> {
     Some(run)
 }
 
-/// Decodes an OmniBuf v1 packet conforming to `proto/suika/v1/save.proto`
+/// Decodes an OmniBuf v1 packet conforming to `proto/slime/v1/save.proto`
 /// (with or without `Field #0`, skipping any unknown future fields).
 pub fn decode_save_data(bytes: &[u8]) -> Option<SaveData> {
     let mut r = Reader::new(bytes);

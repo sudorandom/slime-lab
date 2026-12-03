@@ -27,9 +27,9 @@ Load `slime-lab.gba` in any GBA emulator (mGBA, RetroArch, OpenEmu, Delta) or co
 
 - **11 Glowing RPG Slimes**: Drop and fuse Mana Pips, Dew Slimes, Moss Slimes, Amber Slimes, Ruby Flame Slimes, Amethyst Crystal Slimes, Spectral Wisps, Elixir Potion Slimes, Runic Golem Slimes, and Horned Wyrm Slimes inside a riveted cast-iron cauldron to brew a crowned King Slime. Merging two King Slimes triggers a +1000 Royal Fusion.
 - **60 FPS Zero-Division Fixed-Point Physics**: Pure Q24.8 integer circle physics on the ARM7TDMI CPU using packed dense storage, precomputed reciprocal and mass-ratio lookup tables, and upright hardware `Object` sprites with zero distracting spin.
-- **Wizard Hat Aim Guide & Grimoire Sidebar**: A floating enchanted wizard hat projects a dotted aim line into the cauldron. The burnished brass sidebar tracks score, best run, next slime, active merge chain, and an 11-tier alchemy bar highlighting your highest brewed slime.
+- **Full-Width Cauldron & Slim Top HUD**: A wide 208x120 riveted cast-iron cauldron spans almost the entire 240x160 GBA screen beneath a compact 1-row (8 px) top bar showing score, best score (plus active chain, boil-over alerts, and BGM toasts), and the next slime icon. A floating enchanted wizard hat projects a dotted aim line into the cauldron.
 - **4-Track 16-Bit RPG Apothecary Soundtrack**: Four original 18157 Hz seamlessly looping tracks (`POTION`, `TAVERN`, `ARCANE`, `DUNGEON`) plus 9 phase-clean alchemy SFX routed across dedicated non-overlapping mixer channels. Press `SELECT` during play to cycle tracks live, or toggle audio from the Title or Pause menu.
-- **OmniBuf + Protobuf Saves in 32KiB SRAM**: Save state lives in `proto/suika/v1/save.proto` (linted and compiled via `buf`), encoded as a self-describing OmniBuf v1 packet (`Field #0` inline metadata) inside `agb::save::SaveSlotManager`. Saves high scores, lifetime stats, audio settings, and paused mid-run cauldron state.
+- **OmniBuf + Protobuf Saves in 32KiB SRAM**: Save state lives in `proto/slime/v1/save.proto` (linted and compiled via `buf`), encoded as a self-describing OmniBuf v1 packet (`Field #0` inline metadata) inside `agb::save::SaveSlotManager`. Saves high scores, lifetime stats, audio settings, and paused mid-run cauldron state.
 
 ## Controls
 
@@ -50,7 +50,7 @@ Prerequisites: [`mise`](https://mise.jdx.dev/) (installs Rust `nightly-2026-07-2
 # Install all pinned build tools via mise
 mise install
 
-# Lint proto/suika/v1/save.proto and rebuild proto/descriptor.pb with buf
+# Lint proto/slime/v1/save.proto and rebuild proto/descriptor.pb with buf
 just proto
 
 # Run core physics engine + OmniBuf wire conformance unit tests on host
@@ -75,6 +75,6 @@ just inspect-save slime-lab.sav
 
 ## Project Layout
 
-- `suika_core/`: Zero-`alloc` `#![no_std]` game logic crate (11 slime/relic tiers, zero-division Q24.8 circle physics, merge/chain engine, OmniBuf v1 codec, save structs, and host unit tests).
-- `suika_gba/`: GBA runtime built on `agb 0.25` (cached dungeon/cauldron tilemap renderer, upright hardware OAM sprites, 18157 Hz non-clipping 4-track audio mixer, SRAM persistence, and arcane particle/badge FX).
+- `slime_core/`: Zero-`alloc` `#![no_std]` game logic crate (11 slime/relic tiers, zero-division Q24.8 circle physics, merge/chain engine, OmniBuf v1 codec, save structs, and host unit tests).
+- `slime_gba/`: GBA runtime built on `agb 0.25` (cached dungeon/cauldron tilemap renderer, upright hardware OAM sprites, 18157 Hz non-clipping 4-track audio mixer, SRAM persistence, and arcane particle/badge FX).
 - `tools/gen_assets.py`: Dependency-free Python 3 generator for all pixel art PNGs and phase-accumulated 18157 Hz BGM + SFX WAVs.

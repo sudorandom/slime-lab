@@ -299,7 +299,7 @@ mod tests {
 
         let meta = omnibuf::field0::read_field0_schema_meta(pkt)
             .expect("official omnibuf rejected Field #0");
-        assert_eq!(meta.type_name, "suika.v1.SaveData");
+        assert_eq!(meta.type_name, "slime.v1.SaveData");
         let json = omnibuf::decode_blind_json(pkt).expect("official omnibuf blind decode failed");
         assert!(json.contains("\"high_score\":1480"), "json: {json}");
         assert!(json.contains("\"bgm_track\":2"), "json: {json}");

@@ -4,16 +4,16 @@ Asset generator for SLIME LAB (16-Bit RPG Apothecary & Alchemy Cauldron theme).
 Zero external dependencies — runs with stock /usr/bin/python3 (stdlib only).
 
 Generates:
-  - suika_gba/assets/bg_tiles.png       (256x128, 32x16 tiles, 4bpp GBA palette safe)
-  - suika_gba/assets/title_bg.png       (240x160, 30x20 tiles, 4bpp GBA palette safe)
-  - suika_gba/assets/spr_fruits_16.png  (32x16,   2 frames of 16x16: Mana Pip, Dew Slime)
-  - suika_gba/assets/spr_fruits_32.png  (128x32,  4 frames of 32x32: Moss..Amethyst)
-  - suika_gba/assets/spr_fruits_64.png  (320x64,  5 frames of 64x64: Wisp..King Slime)
-  - suika_gba/assets/spr_cloud.png      (64x16,   2 frames of 32x16: Enchanted Wizard Hat)
-  - suika_gba/assets/spr_fx.png         (64x8,    8 frames of 8x8: Arcane sparkles, runes, aim dot)
-  - suika_gba/assets/spr_badges.png     (192x16,  6 frames of 32x16: RPG popup badges)
-  - suika_gba/assets/bgm_*.wav          (4 16-bit RPG apothecary tracks, 18157 Hz mono PCM)
-  - suika_gba/assets/sfx_*.wav          (9 phase-clean alchemy SFX, 18157 Hz mono PCM)
+  - slime_gba/assets/bg_tiles.png       (256x128, 32x16 tiles, 4bpp GBA palette safe)
+  - slime_gba/assets/title_bg.png       (240x160, 30x20 tiles, 4bpp GBA palette safe)
+  - slime_gba/assets/spr_fruits_16.png  (32x16,   2 frames of 16x16: Mana Pip, Dew Slime)
+  - slime_gba/assets/spr_fruits_32.png  (128x32,  4 frames of 32x32: Moss..Amethyst)
+  - slime_gba/assets/spr_fruits_64.png  (320x64,  5 frames of 64x64: Wisp..King Slime)
+  - slime_gba/assets/spr_cloud.png      (64x16,   2 frames of 32x16: Enchanted Wizard Hat)
+  - slime_gba/assets/spr_fx.png         (64x8,    8 frames of 8x8: Arcane sparkles, runes, aim dot)
+  - slime_gba/assets/spr_badges.png     (192x16,  6 frames of 32x16: RPG popup badges)
+  - slime_gba/assets/bgm_*.wav          (4 16-bit RPG apothecary tracks, 18157 Hz mono PCM)
+  - slime_gba/assets/sfx_*.wav          (9 phase-clean alchemy SFX, 18157 Hz mono PCM)
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ RGBA = Tuple[int, int, int, int]
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
-ASSETS_DIR = os.path.join(REPO_ROOT, "suika_gba", "assets")
+ASSETS_DIR = os.path.join(REPO_ROOT, "slime_gba", "assets")
 
 SAMPLE_RATE = 18157
 
@@ -2942,7 +2942,7 @@ def build_all_audio() -> None:
     write_wav(os.path.join(ASSETS_DIR, "sfx_merge_low.wav"), synth_arpeggio([74, 81], 0.042, 0.105, osc_sine, 0.22))
     write_wav(os.path.join(ASSETS_DIR, "sfx_merge_mid.wav"), synth_arpeggio([74, 78, 81], 0.048, 0.135, osc_sine, 0.25))
     write_wav(os.path.join(ASSETS_DIR, "sfx_merge_high.wav"), synth_arpeggio([74, 78, 81, 86], 0.052, 0.175, osc_triangle, 0.25))
-    write_wav(os.path.join(ASSETS_DIR, "sfx_suika.wav"), synth_arpeggio([74, 78, 81, 85, 86], 0.068, 0.28, osc_triangle, 0.30))
+    write_wav(os.path.join(ASSETS_DIR, "sfx_king.wav"), synth_arpeggio([74, 78, 81, 85, 86], 0.068, 0.28, osc_triangle, 0.30))
     write_wav(os.path.join(ASSETS_DIR, "sfx_gameover.wav"), synth_arpeggio([76, 74, 72, 69], 0.100, 0.22, osc_triangle, 0.10))
 
 

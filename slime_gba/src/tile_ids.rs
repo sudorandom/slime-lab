@@ -50,7 +50,7 @@ pub const ICON_CROWN_CARD: usize = 27;
 pub const ICON_CROWN_RIBBON: usize = 28;
 pub const ICON_MUSIC_BG: usize = 29;
 pub const ICON_STAR_CARD: usize = 30;
-pub const ICON_SUIKA_CARD: usize = 31;
+pub const ICON_KING_CARD: usize = 31;
 
 // Row 1: 9-slice frames & ribbon header
 pub const CARD_FRAME: NineSlice = NineSlice {
@@ -174,7 +174,7 @@ pub const SPR_BADGE_NICE: usize = 0;
 pub const SPR_BADGE_COMBO: usize = 1;
 pub const SPR_BADGE_SUPER: usize = 2;
 pub const SPR_BADGE_MELON: usize = 3;
-pub const SPR_BADGE_SUIKA: usize = 4;
+pub const SPR_BADGE_KING: usize = 4;
 pub const SPR_BADGE_BEST: usize = 5;
 
 /// Returns the GBA sprite reference and half-size in pixels for any fruit tier `0..=10`.

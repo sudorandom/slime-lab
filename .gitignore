@@ -1,5 +1,5 @@
-/suika_core/target/
-/suika_gba/target/
+/slime_core/target/
+/slime_gba/target/
 *.gba
 *.sav
 *.ss*
