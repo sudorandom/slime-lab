@@ -1,5 +1,9 @@
 # Slime Lab (Game Boy Advance)
 
+<p align="center">
+  <img src="docs/cartridge.png" alt="Slime Lab Game Boy Advance Cartridge" width="560" />
+</p>
+
 A 16-bit RPG alchemy physics merge game built in Rust with `agb` for Game Boy Advance emulators and real GBA hardware.
 
 ## Download
