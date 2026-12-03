@@ -645,6 +645,7 @@ impl Renderer {
         is_new_best: bool,
         selected: usize,
         tick: u32,
+        input_ready: bool,
     ) {
         let mx = 3;
         let my = 2;
@@ -707,26 +708,31 @@ impl Renderer {
         );
         draw_divider(&mut self.bg_overlay, mx, mw, my + 9);
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 10);
-        draw_pill_row(
-            &mut self.bg_overlay,
-            mx,
-            mw,
-            my + 11,
-            "PLAY AGAIN",
-            None,
-            selected == 0,
-            blink,
-        );
-        draw_pill_row(
-            &mut self.bg_overlay,
-            mx,
-            mw,
-            my + 12,
-            "TITLE SCREEN",
-            None,
-            selected == 1,
-            blink,
-        );
+        if input_ready {
+            draw_pill_row(
+                &mut self.bg_overlay,
+                mx,
+                mw,
+                my + 11,
+                "PLAY AGAIN",
+                None,
+                selected == 0,
+                blink,
+            );
+            draw_pill_row(
+                &mut self.bg_overlay,
+                mx,
+                mw,
+                my + 12,
+                "TITLE SCREEN",
+                None,
+                selected == 1,
+                blink,
+            );
+        } else {
+            draw_modal_disabled_row(&mut self.bg_overlay, mx, mw, my + 11, "PLAY AGAIN");
+            draw_modal_disabled_row(&mut self.bg_overlay, mx, mw, my + 12, "TITLE SCREEN");
+        }
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 13);
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 14);
     }
@@ -982,6 +988,19 @@ fn draw_ribbon_modal_frame(
 fn draw_modal_blank_row(bg: &mut CachedBg, mx: i32, mw: i32, y: i32) {
     for dx in 1..(mw - 1) {
         bg.set_tile(mx + dx, y, tile_ids::SOLID_CREAM_CARD);
+    }
+}
+
+fn draw_modal_disabled_row(bg: &mut CachedBg, mx: i32, mw: i32, y: i32, label: &str) {
+    let inner_w = (mw - 2) as usize;
+    let mut row = [tile_ids::SOLID_CREAM_CARD as u16; 28];
+    for (i, &b) in label.as_bytes().iter().enumerate() {
+        if 3 + i < inner_w {
+            row[3 + i] = tile_ids::font_soft(b) as u16;
+        }
+    }
+    for (i, &t) in row.iter().enumerate().take(inner_w) {
+        bg.set_tile(mx + 1 + i as i32, y, t as usize);
     }
 }
 

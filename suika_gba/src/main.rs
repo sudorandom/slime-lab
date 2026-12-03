@@ -21,6 +21,8 @@ use crate::render::{Renderer, ScreenMode, HELD_FRUIT_SCREEN_Y, JAR_PX_X, JAR_PX_
 use crate::storage::Storage;
 
 const TRACK_TOAST_FRAMES: u8 = 90;
+/// Input lockout frames (~1.5s) on Game Over so rapid A presses don't dismiss the screen.
+const GAMEOVER_INPUT_LOCKOUT_FRAMES: u8 = 90;
 /// Debounce frames (~0.33s) before auto-saving after a drop, landing, or merge settles.
 const AUTOSAVE_DEBOUNCE_FRAMES: u8 = 20;
 /// Maximum frames (~1.0s) a dirty board waits before forcing an SRAM auto-save.
@@ -64,6 +66,7 @@ fn main(mut gba: Gba) -> ! {
     let mut run_start_best: u32 = save_data.high_score;
     let mut celebrated_new_best = false;
     let mut track_toast_timer: u8 = 0;
+    let mut gameover_lockout: u8 = 0;
     let mut save_dirty = false;
     let mut save_debounce: u8 = 0;
     let mut save_max_wait: u8 = 0;
@@ -282,9 +285,16 @@ fn main(mut gba: Gba) -> ! {
                         audio.pause_bgm();
                         audio.play_sfx(Sfx::GameOver);
                         menu_idx = 0;
+                        gameover_lockout = GAMEOVER_INPUT_LOCKOUT_FRAMES;
                         mode = ScreenMode::GameOver;
                         renderer.draw_play_dynamic(&game, &save_data, &fx, 0);
-                        renderer.draw_gameover_overlay(&game, is_new_best, menu_idx, fx.tick);
+                        renderer.draw_gameover_overlay(
+                            &game,
+                            is_new_best,
+                            menu_idx,
+                            fx.tick,
+                            false,
+                        );
                     } else {
                         // Auto-save mid-run cauldron, score, and high score after drops, landings, or merges
                         // so resetting or closing the emulator without pausing preserves progress!
@@ -411,7 +421,9 @@ fn main(mut gba: Gba) -> ! {
 
             ScreenMode::GameOver => {
                 fx.tick = fx.tick.wrapping_add(1);
-                if input.is_just_pressed(Button::Up) || input.is_just_pressed(Button::Down) {
+                if gameover_lockout > 0 {
+                    gameover_lockout -= 1;
+                } else if input.is_just_pressed(Button::Up) || input.is_just_pressed(Button::Down) {
                     menu_idx = 1 - menu_idx;
                     audio.play_sfx(Sfx::Move);
                 } else if input.is_just_pressed(Button::A) || input.is_just_pressed(Button::Start) {
@@ -443,7 +455,13 @@ fn main(mut gba: Gba) -> ! {
                 }
 
                 if mode == ScreenMode::GameOver {
-                    renderer.draw_gameover_overlay(&game, is_new_best, menu_idx, fx.tick);
+                    renderer.draw_gameover_overlay(
+                        &game,
+                        is_new_best,
+                        menu_idx,
+                        fx.tick,
+                        gameover_lockout == 0,
+                    );
                 }
             }
         }
