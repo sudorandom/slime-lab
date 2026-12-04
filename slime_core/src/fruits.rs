@@ -38,7 +38,7 @@ impl FruitDef {
 pub const FRUITS: [FruitDef; NUM_TIERS] = [
     FruitDef {
         tier: 0,
-        name: "MANA PIP",
+        name: "Mana Pip",
         radius_px: 5,
         mass: 25,
         merge_points: 1,
@@ -47,7 +47,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 1,
-        name: "DEW SLIME",
+        name: "Dew Slime",
         radius_px: 7,
         mass: 49,
         merge_points: 3,
@@ -56,7 +56,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 2,
-        name: "MOSS",
+        name: "Moss",
         radius_px: 9,
         mass: 81,
         merge_points: 6,
@@ -65,7 +65,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 3,
-        name: "AMBER",
+        name: "Amber",
         radius_px: 11,
         mass: 121,
         merge_points: 10,
@@ -74,7 +74,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 4,
-        name: "RUBY",
+        name: "Ruby",
         radius_px: 13,
         mass: 169,
         merge_points: 15,
@@ -83,7 +83,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 5,
-        name: "AMETHYST",
+        name: "Amethyst",
         radius_px: 15,
         mass: 225,
         merge_points: 21,
@@ -92,7 +92,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 6,
-        name: "WISP",
+        name: "Wisp",
         radius_px: 18,
         mass: 324,
         merge_points: 28,
@@ -101,7 +101,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 7,
-        name: "ELIXIR",
+        name: "Elixir",
         radius_px: 21,
         mass: 441,
         merge_points: 36,
@@ -110,7 +110,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 8,
-        name: "GOLEM",
+        name: "Golem",
         radius_px: 24,
         mass: 576,
         merge_points: 45,
@@ -119,7 +119,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 9,
-        name: "WYRM",
+        name: "Wyrm",
         radius_px: 27,
         mass: 729,
         merge_points: 55,
@@ -128,7 +128,7 @@ pub const FRUITS: [FruitDef; NUM_TIERS] = [
     },
     FruitDef {
         tier: 10,
-        name: "KINGSLIME",
+        name: "King Slime",
         radius_px: 30,
         mass: 900,
         merge_points: 66,

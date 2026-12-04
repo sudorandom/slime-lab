@@ -1,4 +1,4 @@
-//! Tile indices into `bg_tiles.png` (32x16 = 512 tiles) and sprite sheet frame IDs.
+//! Tile indices into `bg_tiles.png` (32x20 = 640 tiles) and sprite sheet frame IDs.
 #![allow(dead_code)]
 
 use agb::display::object::Sprite;
@@ -105,46 +105,53 @@ pub const ICON_CHEVRON: usize = 67;
 pub const MINI_FRUIT_BASE: usize = 68;
 pub const MINI_FRUIT_HI_BASE: usize = 79;
 
-// Font banks (64 ASCII glyphs each: 32..=95)
+// Font banks (ASCII 32..=95 in rows 4..=13, ASCII 96..=126 in rows 14..=18)
 const FONT_DARK_BASE: usize = 128;
 const FONT_CARD_BASE: usize = 192;
 const FONT_PILL_BASE: usize = 256;
 const FONT_RIBBON_BASE: usize = 320;
 const FONT_SOFT_BASE: usize = 384;
 
+const FONT_DARK_LOWER_BASE: usize = 448;
+const FONT_CARD_LOWER_BASE: usize = 480;
+const FONT_PILL_LOWER_BASE: usize = 512;
+const FONT_RIBBON_LOWER_BASE: usize = 544;
+const FONT_SOFT_LOWER_BASE: usize = 576;
+
 #[inline]
-fn ascii_offset(ch: u8) -> usize {
-    let upper = if ch.is_ascii_lowercase() { ch - 32 } else { ch };
-    if (32..=95).contains(&upper) {
-        (upper - 32) as usize
+fn font_tile(upper_base: usize, lower_base: usize, ch: u8) -> usize {
+    if (32..=95).contains(&ch) {
+        upper_base + (ch - 32) as usize
+    } else if (96..=126).contains(&ch) {
+        lower_base + (ch - 96) as usize
     } else {
-        0
+        upper_base
     }
 }
 
 #[inline]
 pub fn font_dark(ch: u8) -> usize {
-    FONT_DARK_BASE + ascii_offset(ch)
+    font_tile(FONT_DARK_BASE, FONT_DARK_LOWER_BASE, ch)
 }
 
 #[inline]
 pub fn font_card(ch: u8) -> usize {
-    FONT_CARD_BASE + ascii_offset(ch)
+    font_tile(FONT_CARD_BASE, FONT_CARD_LOWER_BASE, ch)
 }
 
 #[inline]
 pub fn font_pill(ch: u8) -> usize {
-    FONT_PILL_BASE + ascii_offset(ch)
+    font_tile(FONT_PILL_BASE, FONT_PILL_LOWER_BASE, ch)
 }
 
 #[inline]
 pub fn font_ribbon(ch: u8) -> usize {
-    FONT_RIBBON_BASE + ascii_offset(ch)
+    font_tile(FONT_RIBBON_BASE, FONT_RIBBON_LOWER_BASE, ch)
 }
 
 #[inline]
 pub fn font_soft(ch: u8) -> usize {
-    FONT_SOFT_BASE + ascii_offset(ch)
+    font_tile(FONT_SOFT_BASE, FONT_SOFT_LOWER_BASE, ch)
 }
 
 #[inline]

@@ -202,7 +202,7 @@ impl Renderer {
                 px,
                 pw,
                 11,
-                "CONTINUE",
+                "Continue",
                 saved_score,
                 selected == 0,
                 blink,
@@ -212,7 +212,7 @@ impl Renderer {
                 px,
                 pw,
                 12,
-                "NEW GAME",
+                "New Game",
                 None,
                 selected == 1,
                 blink,
@@ -232,7 +232,7 @@ impl Renderer {
                 px,
                 pw,
                 14,
-                "CONTROLS",
+                "Controls",
                 None,
                 selected == 3,
                 blink,
@@ -244,7 +244,7 @@ impl Renderer {
                 pw,
                 16,
                 Some(tile_ids::ICON_CROWN_CARD),
-                "BEST",
+                "Best",
                 save.high_score,
             );
         } else {
@@ -253,7 +253,7 @@ impl Renderer {
                 px,
                 pw,
                 11,
-                "PLAY GAME",
+                "Play Game",
                 None,
                 selected == 0,
                 blink,
@@ -273,7 +273,7 @@ impl Renderer {
                 px,
                 pw,
                 13,
-                "CONTROLS",
+                "Controls",
                 None,
                 selected == 2,
                 blink,
@@ -285,7 +285,7 @@ impl Renderer {
                 pw,
                 15,
                 Some(tile_ids::ICON_CROWN_CARD),
-                "BEST",
+                "Best",
                 save.high_score,
             );
         }
@@ -294,7 +294,7 @@ impl Renderer {
         for x in 0..SCREEN_TILES_W {
             self.bg_ui.clear_tile(x, hint_y);
         }
-        draw_text_dark(&mut self.bg_ui, 6, hint_y, "A:SELECT  SEL:BGM");
+        draw_text_dark(&mut self.bg_ui, 5, hint_y, "A: Select  Sel: BGM");
     }
 
     // =========================================================================
@@ -393,7 +393,7 @@ impl Renderer {
                 }
             }
         } else {
-            for (i, &b) in b"SCORE".iter().enumerate() {
+            for (i, &b) in b"Score".iter().enumerate() {
                 top_row[1 + i] = tile_ids::font_soft(b) as u16;
             }
             let (score_digits, score_len) = format_u32_digits(fx.displayed_score);
@@ -403,12 +403,12 @@ impl Renderer {
 
             if game.danger_timer > 0 {
                 if (fx.tick / 10).is_multiple_of(2) {
-                    for (i, &b) in b"BOIL OVER".iter().enumerate() {
+                    for (i, &b) in b"Boil Over".iter().enumerate() {
                         top_row[13 + i] = tile_ids::font_pill(b) as u16;
                     }
                 }
             } else if game.combo >= 2 && game.combo_timer > 0 {
-                for (i, &b) in b"CHAIN X".iter().enumerate() {
+                for (i, &b) in b"Chain x".iter().enumerate() {
                     top_row[14 + i] = tile_ids::font_card(b) as u16;
                 }
                 top_row[21] = tile_ids::font_card(b'0' + (game.combo.min(9) as u8)) as u16;
@@ -422,8 +422,8 @@ impl Renderer {
             }
         }
 
-        // Right-aligned compact NEXT indicator + highlighted 8x8 slime icon
-        for (i, &b) in b"NEXT".iter().enumerate() {
+        // Right-aligned compact Next indicator + highlighted 8x8 slime icon
+        for (i, &b) in b"Next".iter().enumerate() {
             top_row[24 + i] = tile_ids::font_soft(b) as u16;
         }
         top_row[28] = tile_ids::mini_fruit_tile(game.next_tier, true) as u16;
@@ -461,15 +461,15 @@ impl Renderer {
         let mh = 16;
 
         draw_scrim_outside(&mut self.bg_overlay, mx, my, mw, mh);
-        draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, "CONTROLS", false);
+        draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, "Controls", false);
 
         let lines = [
-            ("D-PAD", "AIM WIZARD HAT"),
-            ("A", "DROP SLIME"),
-            ("HOLD B", "SLOW PRECISION"),
-            ("L / R", "FINE NUDGE"),
-            ("SELECT", "NEXT BGM TRACK"),
-            ("START", "PAUSE / SAVE"),
+            ("D-Pad", "Aim Wizard Hat"),
+            ("A", "Drop Slime"),
+            ("Hold B", "Precision Aim"),
+            ("L / R", "Fine Nudge"),
+            ("Select", "Next BGM"),
+            ("Start", "Pause / Save"),
         ];
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 3);
         for (i, &(key, desc)) in lines.iter().enumerate() {
@@ -483,7 +483,7 @@ impl Renderer {
             mx,
             mw,
             my + 12,
-            "BACK",
+            "Back",
             None,
             true,
             blink,
@@ -500,7 +500,7 @@ impl Renderer {
         let blink = (tick / 16).is_multiple_of(2);
 
         draw_scrim_outside(&mut self.bg_overlay, mx, my, mw, mh);
-        draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, "PAUSED", false);
+        draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, "Paused", false);
 
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 3);
         draw_pill_row(
@@ -508,7 +508,7 @@ impl Renderer {
             mx,
             mw,
             my + 4,
-            "RESUME",
+            "Resume",
             None,
             selected == 0,
             blink,
@@ -529,7 +529,7 @@ impl Renderer {
             mw,
             my + 6,
             "SFX",
-            Some(if save.sfx_muted { "<OFF>" } else { "<ON>" }),
+            Some(if save.sfx_muted { "<Off>" } else { "<On>" }),
             selected == 2,
             blink,
         );
@@ -538,7 +538,7 @@ impl Renderer {
             mx,
             mw,
             my + 7,
-            "RESTART",
+            "Restart",
             None,
             selected == 3,
             blink,
@@ -548,13 +548,13 @@ impl Renderer {
             mx,
             mw,
             my + 8,
-            "TITLE",
+            "Title",
             None,
             selected == 4,
             blink,
         );
         draw_divider(&mut self.bg_overlay, mx, mw, my + 9);
-        draw_modal_center_soft(&mut self.bg_overlay, mx, mw, my + 10, "RUN SAVED");
+        draw_modal_center_soft(&mut self.bg_overlay, mx, mw, my + 10, "Run Saved");
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 11);
     }
 
@@ -574,9 +574,9 @@ impl Renderer {
 
         draw_scrim_outside(&mut self.bg_overlay, mx, my, mw, mh);
         let title = if is_new_best {
-            "NEW BEST!"
+            "New Best!"
         } else {
-            "BOIL OVER"
+            "Boil Over"
         };
         draw_ribbon_modal_frame(&mut self.bg_overlay, mx, my, mw, mh, title, is_new_best);
 
@@ -587,7 +587,7 @@ impl Renderer {
             mw,
             my + 4,
             Some(tile_ids::ICON_STAR_CARD),
-            "SCORE",
+            "Score",
             game.score,
         );
         draw_modal_stat_row(
@@ -596,7 +596,7 @@ impl Renderer {
             mw,
             my + 5,
             Some(tile_ids::ICON_CROWN_CARD),
-            "BEST",
+            "Best",
             game.high_score,
         );
         draw_modal_stat_row(
@@ -605,7 +605,7 @@ impl Renderer {
             mw,
             my + 6,
             Some(tile_ids::ICON_KING_CARD),
-            "KINGS",
+            "Kings",
             game.crowns,
         );
         draw_modal_kv_row(
@@ -613,7 +613,7 @@ impl Renderer {
             mx,
             mw,
             my + 7,
-            "TOP SLIME",
+            "Top Slime",
             fruit_def(game.max_tier).name,
         );
         draw_modal_stat_row(
@@ -622,7 +622,7 @@ impl Renderer {
             mw,
             my + 8,
             None,
-            "MERGES",
+            "Merges",
             game.merges,
         );
         draw_divider(&mut self.bg_overlay, mx, mw, my + 9);
@@ -633,7 +633,7 @@ impl Renderer {
                 mx,
                 mw,
                 my + 11,
-                "PLAY AGAIN",
+                "Play Again",
                 None,
                 selected == 0,
                 blink,
@@ -643,14 +643,14 @@ impl Renderer {
                 mx,
                 mw,
                 my + 12,
-                "TITLE SCREEN",
+                "Title Screen",
                 None,
                 selected == 1,
                 blink,
             );
         } else {
-            draw_modal_disabled_row(&mut self.bg_overlay, mx, mw, my + 11, "PLAY AGAIN");
-            draw_modal_disabled_row(&mut self.bg_overlay, mx, mw, my + 12, "TITLE SCREEN");
+            draw_modal_disabled_row(&mut self.bg_overlay, mx, mw, my + 11, "Play Again");
+            draw_modal_disabled_row(&mut self.bg_overlay, mx, mw, my + 12, "Title Screen");
         }
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 13);
         draw_modal_blank_row(&mut self.bg_overlay, mx, mw, my + 14);
@@ -1101,24 +1101,24 @@ fn format_u32_digits(mut val: u32) -> ([u8; 10], usize) {
 
 fn bgm_value_label(save: &SaveData) -> &'static str {
     if save.bgm_muted {
-        return "<OFF>";
+        return "<Off>";
     }
     match save.bgm_track % BGM_TRACK_COUNT {
-        0 => "<POTION>",
-        1 => "<TAVERN>",
-        2 => "<ARCANE>",
-        _ => "<DUNGEON>",
+        0 => "<Potion>",
+        1 => "<Tavern>",
+        2 => "<Arcane>",
+        _ => "<Dungeon>",
     }
 }
 
 fn bgm_toast_label(save: &SaveData) -> &'static str {
     if save.bgm_muted {
-        return "BGM: OFF       ";
+        return "BGM: Off       ";
     }
     match save.bgm_track % BGM_TRACK_COUNT {
-        0 => "BGM: POTION    ",
-        1 => "BGM: TAVERN    ",
-        2 => "BGM: ARCANE    ",
-        _ => "BGM: DUNGEON   ",
+        0 => "BGM: Potion    ",
+        1 => "BGM: Tavern    ",
+        2 => "BGM: Arcane    ",
+        _ => "BGM: Dungeon   ",
     }
 }
