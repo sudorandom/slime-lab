@@ -5,8 +5,7 @@
 //! - X-axis Sort-and-Sweep broadphase (insertion sort on `x - r`) cuts pair checks 4x-6x.
 //! - 1-multiply Newton-Raphson distance + Q4 reciprocal & mass-ratio LUTs eliminate both
 //!   divisions AND `isqrt` loops on 99% of contacts.
-//! - Single impulse/merge pass + lightweight position-only relaxation pass keeps dense
-//!   40-slime stacks rock-solid well inside a 60 FPS VBlank budget.
+//! - Single impulse/merge pass with extra position sweeps only for compressed piles.
 
 use crate::fruits::{
     fruit_def, isqrt_u32, DOUBLE_CROWN_BONUS, FP_ONE, FP_SHIFT, FRUITS, INV_DIST_Q4, INV_RSUM_Q4,
@@ -37,14 +36,20 @@ pub const MAX_MERGE_EVENTS: usize = 6;
 /// Sentinel tier marking a body deleted during a merge before end-of-pass compaction.
 const DEAD_TIER: u8 = 0xFF;
 
-/// Physics tuning constants (1 fast impulse pass + 1 lightweight position relaxation pass).
+/// Physics tuning constants.
 const GRAVITY_FP: i32 = 64; // 0.25 px/frame^2
 const MAX_SPEED_FP: i32 = 896; // 3.5 px/frame cap (<< 10 px min diameter, zero tunneling)
 const RESTITUTION_NUM: i32 = 48; // lively jelly bounce (~0.19)
 const BOUNCE_VEL_THRESHOLD: i32 = 170; // bouncy drops, quiet resting contacts
 const MERGE_TOUCH_PAD_FP: i32 = 88; // slight magnetic touch forgiveness (~0.34 px)
-/// Tiny overlap tolerance (~0.10 px) so resting circles stop fighting over sub-pixel scraps.
-const PENETRATION_SLOP_FP: i32 = 26;
+/// The outer fifth of the smaller slime can compress, up to three pixels.
+/// The remainder is a firm core that keeps a trapped pip from disappearing.
+#[inline(always)]
+fn give_fp(r_a_px: i32, r_b_px: i32) -> i32 {
+    (r_a_px.min(r_b_px) * 51).min(3 * FP_ONE)
+}
+/// Recheck the pile when a pair needs more than half a pixel of separation.
+const DEEP_CONTACT_FP: i32 = FP_ONE / 2;
 /// Consecutive truly-still frames before a supported slime enters zero-jitter sleep (~0.30s).
 const SLEEP_THRESHOLD_FRAMES: u8 = 18;
 /// Sub-pixel hysteresis deadband (~0.625 px) preventing +/-1px boundary flicker while settling.
@@ -95,6 +100,10 @@ pub struct FruitBody {
     /// Brief post-merge visual pop timer (small vertical bounce highlight).
     pub pop_timer: u8,
     squish_timer: u8,
+    /// Strongest load along each axis this frame and the eased shape, all Q8.
+    load_x: u8,
+    load_y: u8,
+    strain: i8,
     /// Tracks whether this dropped piece has already played its soft landing tap.
     pub has_landed: bool,
     /// Consecutive calm frames while supported; >= `SLEEP_THRESHOLD_FRAMES` sleeps cleanly.
@@ -121,6 +130,9 @@ impl FruitBody {
         grace: 0,
         pop_timer: 0,
         squish_timer: 0,
+        load_x: 0,
+        load_y: 0,
+        strain: 0,
         has_landed: true,
         calm_frames: 0,
         supported: false,
@@ -144,12 +156,23 @@ impl FruitBody {
 
     #[inline]
     pub fn squish_fp(&self) -> i32 {
-        SQUISH[self.squish_timer as usize]
+        (SQUISH[self.squish_timer as usize] + self.strain as i32).clamp(-36, 52)
+    }
+
+    #[inline(always)]
+    fn update_shape(&mut self) {
+        // Ease into a sustained squeeze and slowly round out when unloaded.
+        // Ignore small changes in the contact normals in a settling pile.
+        let target = self.load_y as i32 - self.load_x as i32;
+        let delta = target - self.strain as i32;
+        if delta.abs() >= 4 || target == 0 {
+            self.strain += delta.clamp(-4, 4) as i8;
+        }
     }
 
     /// Measure travel after collision correction, including motion down other slimes.
     /// Keep some spin when leaving a slope, and freeze the final pose at rest.
-    #[inline]
+    #[inline(always)]
     fn update_roll(&mut self) {
         if self.is_sleeping() {
             self.omega = 0;
@@ -168,7 +191,7 @@ impl FruitBody {
         self.angle = self.angle.wrapping_add_signed(self.omega);
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn sync_render_pos(&mut self) {
         let rx_fp = (self.render_x_px as i32) << FP_SHIFT;
         let ry_fp = (self.render_y_px as i32) << FP_SHIFT;
@@ -380,15 +403,9 @@ impl GameState {
             render_y_px: ((DROP_SPAWN_Y_FP + (FP_ONE >> 1)) >> FP_SHIFT) as i16,
             prev_x: spawn_x,
             prev_y: DROP_SPAWN_Y_FP,
-            angle: 0,
-            omega: 0,
             grace: SPAWN_GRACE_FRAMES,
-            pop_timer: 0,
-            squish_timer: 0,
             has_landed: false,
-            calm_frames: 0,
-            supported: false,
-            merged_this_step: false,
+            ..FruitBody::EMPTY
         });
 
         self.drops = self.drops.saturating_add(1);
@@ -459,22 +476,25 @@ impl GameState {
         if n <= 1 {
             return;
         }
-        let mut i = 1usize;
-        while i < n {
+        let mut last_left = self.fruits[0].x - self.fruits[0].radius_fp();
+        for i in 1..n {
+            let key_left = self.fruits[i].x - self.fruits[i].radius_fp();
+            if key_left >= last_left {
+                last_left = key_left;
+                continue;
+            }
             let key = self.fruits[i];
-            let key_left = key.x - fruit_def(key.tier).radius_fp();
             let mut j = i;
             while j > 0 {
-                let prev = self.fruits[j - 1];
-                let prev_left = prev.x - fruit_def(prev.tier).radius_fp();
+                let prev = &self.fruits[j - 1];
+                let prev_left = prev.x - prev.radius_fp();
                 if prev_left <= key_left {
                     break;
                 }
-                self.fruits[j] = prev;
+                self.fruits[j] = *prev;
                 j -= 1;
             }
             self.fruits[j] = key;
-            i += 1;
         }
     }
 
@@ -559,6 +579,8 @@ impl GameState {
             f.grace = f.grace.saturating_sub(1);
             f.pop_timer = f.pop_timer.saturating_sub(1);
             f.squish_timer = f.squish_timer.saturating_sub(1);
+            f.load_x = 0;
+            f.load_y = 0;
             f.merged_this_step = false;
 
             if f.is_sleeping() {
@@ -636,12 +658,20 @@ impl GameState {
         if had_merges {
             self.compact_dead();
             self.wake_all();
-            self.sort_by_left_edge();
         }
         self.clamp_walls_only();
 
-        // 3. Lightweight position-only relaxation pass with penetration slop.
-        self.solve_pairs_position_only();
+        // 3. A correction can squeeze the next pair in a packed row. Only
+        // repeat the sweep while there are still substantial overlaps.
+        // Budget two passes on a full board to keep aiming responsive. A
+        // smaller pile can afford a third pass after a deep collision.
+        let passes = if self.fruit_count >= 30 { 2 } else { 3 };
+        for pass in 0..passes {
+            self.sort_by_left_edge();
+            if !self.solve_pairs_position_only(pass == 0) {
+                break;
+            }
+        }
         self.clamp_walls_only();
 
         // 4. Update sleep timers (only when genuinely stopped, never killing slow rolls!).
@@ -649,6 +679,11 @@ impl GameState {
         for f in &mut self.fruits[..self.fruit_count] {
             if !had_merges {
                 let moved = (f.x - f.prev_x).abs() + (f.y - f.prev_y).abs();
+                // A stack can absorb most of a downward step through position
+                // correction. Don't carry that blocked speed into the next hit.
+                if f.supported {
+                    f.vy = f.vy.min((f.y - f.prev_y).max(0));
+                }
                 if f.supported && moved < 72 && f.vx.abs() < 96 {
                     f.calm_frames = f.calm_frames.saturating_add(1).min(SLEEP_THRESHOLD_FRAMES);
                     if f.calm_frames >= 8 {
@@ -665,6 +700,7 @@ impl GameState {
                 }
             }
             f.update_roll();
+            f.update_shape();
             f.sync_render_pos();
 
             if f.grace == 0 && (f.y - fruit_def(f.tier).radius_fp()) < DANGER_LINE_Y_FP {
@@ -710,7 +746,7 @@ impl GameState {
             let mut right_a = a.x + r_a + MERGE_TOUCH_PAD_FP;
 
             for j in (i + 1)..n {
-                let mut b = self.fruits[j];
+                let b = &self.fruits[j];
                 if b.tier == DEAD_TIER {
                     continue;
                 }
@@ -753,7 +789,7 @@ impl GameState {
                 // Same-tier merge!
                 if same_tier && !a.merged_this_step && !b.merged_this_step {
                     any_dead = true;
-                    let a_survived = self.perform_merge(i, j, a, b, out);
+                    let a_survived = self.perform_merge(i, j, a, *b, out);
                     if a_survived {
                         a = self.fruits[i];
                         r_a_px = fruit_def(a.tier).radius_px;
@@ -795,13 +831,14 @@ impl GameState {
                 };
 
                 // Track vertical support (including slimes wedged in V-pockets) for zero-jitter sleep.
+                let b = &mut self.fruits[j];
                 if ny > 48 {
                     a.supported = true;
                 } else if ny < -48 {
                     b.supported = true;
                 }
 
-                let excess = overlap_fp - PENETRATION_SLOP_FP;
+                let excess = overlap_fp - give_fp(r_a_px, r_b_px);
                 let rvx = b.vx - a.vx;
                 let rvy = b.vy - a.vy;
                 let vel_n = (rvx * nx + rvy * ny) >> FP_SHIFT;
@@ -875,8 +912,6 @@ impl GameState {
                     b.vx -= (ny * jt_b) >> FP_SHIFT;
                     b.vy += (nx * jt_b) >> FP_SHIFT;
                 }
-
-                self.fruits[j] = b;
             }
 
             if a.tier != DEAD_TIER {
@@ -887,30 +922,25 @@ impl GameState {
         any_dead
     }
 
-    /// Ultra-lightweight position-only relaxation pass using X-axis Sort-and-Sweep.
-    /// Keeps densely stacked slimes completely non-overlapping at ~1/3 the cost of a full substep.
+    /// Return whether a contact was deep enough to warrant another position pass.
     #[cfg_attr(target_arch = "arm", link_section = ".iwram.physics")]
     #[cfg_attr(target_arch = "arm", instruction_set(arm::a32))]
-    fn solve_pairs_position_only(&mut self) {
+    fn solve_pairs_position_only(&mut self, measure_load: bool) -> bool {
         let n = self.fruit_count;
+        let mut deep = false;
         for i in 0..n {
             let mut a = self.fruits[i];
             let r_a_px = fruit_def(a.tier).radius_px;
             let r_a = r_a_px << FP_SHIFT;
             let right_a = a.x + r_a;
 
-            for b_slot in &mut self.fruits[(i + 1)..n] {
-                let mut b = *b_slot;
+            for b in &mut self.fruits[(i + 1)..n] {
                 let r_b_px = fruit_def(b.tier).radius_px;
                 let r_b = r_b_px << FP_SHIFT;
 
                 if b.x - r_b >= right_a {
                     break;
                 }
-                if a.is_sleeping() && b.is_sleeping() {
-                    continue;
-                }
-
                 let r_sum = r_a + r_b;
                 let dy = b.y - a.y;
                 if dy.abs() >= r_sum {
@@ -931,8 +961,12 @@ impl GameState {
                 }
 
                 let dist4 = fast_dist_q4(dist_sq4, (r_a_px + r_b_px) as usize, r_sum4, r_sum4_sq);
-                let excess = ((r_sum4 - dist4 as i32) << 4) - PENETRATION_SLOP_FP;
-                if excess <= 0 {
+                let overlap = (r_sum4 - dist4 as i32) << 4;
+                let give = give_fp(r_a_px, r_b_px);
+                let excess = overlap - give;
+                // Spring response happens once per frame. Follow-up sweeps
+                // only protect the core, even if a distant pile is merging.
+                if !measure_load && excess <= 0 {
                     continue;
                 }
 
@@ -943,27 +977,72 @@ impl GameState {
                     (FP_ONE, 0)
                 };
 
-                let a_sleep = a.is_sleeping();
-                let b_sleep = b.is_sleeping();
-                let ratio_a = if a_sleep && !b_sleep {
-                    0
-                } else if b_sleep && !a_sleep {
-                    256
-                } else {
-                    MASS_RATIO_LUT[a.tier as usize][b.tier as usize] as i32
-                };
-                let corr = (excess * 136) >> 8;
-                let corr_a = (corr * ratio_a) >> 8;
-                let corr_b = corr - corr_a;
+                if measure_load {
+                    // Opposing contacts flatten the slime along the loaded axis.
+                    // A small slime deforms more for the same indentation.
+                    let axis = ny.abs() - nx.abs();
+                    let load = (overlap.min(give) * axis.abs()) >> FP_SHIFT;
+                    let load_a = ((load * INV_DIST_Q4[r_a_px as usize] as i32) >> 17) as u8;
+                    let load_b = ((load * INV_DIST_Q4[r_b_px as usize] as i32) >> 17) as u8;
+                    if axis > 0 {
+                        a.load_y = a.load_y.max(load_a);
+                        b.load_y = b.load_y.max(load_b);
+                    } else {
+                        a.load_x = a.load_x.max(load_a);
+                        b.load_x = b.load_x.max(load_b);
+                    }
+                }
 
+                // Give settled contacts a little hysteresis. Waking a support
+                // for every small correction makes an entire stack oscillate.
+                if excess > FP_ONE * 3 / 4 {
+                    if a.is_sleeping() {
+                        a.wake();
+                    }
+                    if b.is_sleeping() {
+                        b.wake();
+                    }
+                } else if a.is_sleeping() && b.is_sleeping() {
+                    continue;
+                }
+                deep |= excess > DEEP_CONTACT_FP;
+                let ratio_a = if a.is_sleeping() {
+                    0
+                } else if b.is_sleeping() {
+                    FP_ONE
+                } else {
+                    // Even a heavy slime must yield some space above a small
+                    // one wedged between neighbors. Impulses still use full mass.
+                    (MASS_RATIO_LUT[a.tier as usize][b.tier as usize] as i32).clamp(64, 192)
+                };
+                // Soft contacts spring back gradually. Resolve anything past
+                // the yielding layer immediately, including at the walls.
+                let correction = if measure_load {
+                    excess.max(overlap >> 3)
+                } else {
+                    excess
+                };
+                let corr_a = (correction * ratio_a) >> FP_SHIFT;
+                let corr_b = correction - corr_a;
                 a.x -= (nx * corr_a) >> FP_SHIFT;
                 a.y -= (ny * corr_a) >> FP_SHIFT;
                 b.x += (nx * corr_b) >> FP_SHIFT;
                 b.y += (ny * corr_b) >> FP_SHIFT;
-                *b_slot = b;
+
+                // Translate the pair together if a wall or the floor blocks
+                // either share. Clamping independently loses that separation.
+                let left = (a.x - r_a).min(b.x - r_b);
+                let right = (a.x + r_a).max(b.x + r_b);
+                let shift_x = (-left).max(0) - (right - JAR_WIDTH_FP).max(0);
+                let shift_y = (JAR_HEIGHT_FP - (a.y + r_a).max(b.y + r_b)).min(0);
+                a.x += shift_x;
+                b.x += shift_x;
+                a.y += shift_y;
+                b.y += shift_y;
             }
             self.fruits[i] = a;
         }
+        deep
     }
 
     /// Merges indices `idx_a` and `idx_b` in-place (marking removed slot(s) as `DEAD_TIER`).
@@ -1018,10 +1097,8 @@ impl GameState {
                 grace: 18,
                 pop_timer: 10,
                 squish_timer: SQUISH_FRAMES,
-                has_landed: true,
-                calm_frames: 0,
-                supported: false,
                 merged_this_step: true,
+                ..FruitBody::EMPTY
             };
             self.max_tier = self.max_tier.max(next_tier);
             if next_tier == MAX_TIER {
@@ -1137,12 +1214,7 @@ impl GameState {
                 angle: sf.angle,
                 omega: sf.omega,
                 grace: 24,
-                pop_timer: 0,
-                squish_timer: 0,
-                has_landed: true,
-                calm_frames: 0,
-                supported: false,
-                merged_this_step: false,
+                ..FruitBody::EMPTY
             };
         }
 

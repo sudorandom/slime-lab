@@ -17,7 +17,7 @@ use slime_core::{GameState, SaveData, MAX_TIER};
 use crate::assets::backgrounds;
 use crate::audio::{AudioPlayer, Sfx};
 use crate::fx::FxState;
-use crate::render::{Renderer, ScreenMode, HELD_FRUIT_SCREEN_Y, JAR_PX_X, JAR_PX_Y};
+use crate::render::{Renderer, ScreenMode, TitleItem, HELD_FRUIT_SCREEN_Y, JAR_PX_X, JAR_PX_Y};
 use crate::storage::Storage;
 
 const TRACK_TOAST_FRAMES: u8 = 90;
@@ -25,8 +25,10 @@ const TRACK_TOAST_FRAMES: u8 = 90;
 const GAMEOVER_INPUT_LOCKOUT_FRAMES: u8 = 90;
 /// Debounce frames (~0.33s) before auto-saving after a drop, landing, or merge settles.
 const AUTOSAVE_DEBOUNCE_FRAMES: u8 = 20;
-/// Maximum frames (~1.0s) a dirty board waits before forcing an SRAM auto-save.
+/// Stop extending the debounce after a second, even in a long chain.
 const AUTOSAVE_MAX_WAIT_FRAMES: u8 = 60;
+/// Leave a few frames for direction changes and repeated precision nudges.
+const AUTOSAVE_AIM_IDLE_FRAMES: u8 = 4;
 
 #[inline]
 fn tri_to_i8(t: Tri) -> i8 {
@@ -61,7 +63,7 @@ fn main(mut gba: Gba) -> ! {
     let mut frame_counter: u32 = 1;
     let mut mode = ScreenMode::Title;
     let mut menu_idx: usize = 0;
-    let mut controls_open = false;
+    let mut guide_repeat = 0u8;
     let mut is_new_best = false;
     let mut run_start_best: u32 = save_data.high_score;
     let mut celebrated_new_best = false;
@@ -70,6 +72,7 @@ fn main(mut gba: Gba) -> ! {
     let mut save_dirty = false;
     let mut save_debounce: u8 = 0;
     let mut save_max_wait: u8 = 0;
+    let mut aim_idle: u8 = 0;
 
     let mut game = GameState::new(0x1357_9BDF, save_data.high_score);
     let mut fx = FxState::new(0x2468_ACE1, 0);
@@ -82,57 +85,70 @@ fn main(mut gba: Gba) -> ! {
         input.update();
 
         match mode {
+            ScreenMode::Controls | ScreenMode::SlimeGuide(_) => {
+                fx.update_title_ambient();
+                if input.is_just_pressed(Button::A)
+                    || input.is_just_pressed(Button::B)
+                    || input.is_just_pressed(Button::Start)
+                {
+                    mode = ScreenMode::Title;
+                    renderer.clear_overlay();
+                    audio.play_sfx(Sfx::Switch);
+                } else if let ScreenMode::SlimeGuide(tier) = mode {
+                    let direction = tri_to_i8(input.y_tri());
+                    let tapped =
+                        input.is_just_pressed(Button::Up) || input.is_just_pressed(Button::Down);
+                    if direction != 0 && (tapped || guide_repeat == 0) {
+                        let next = tier.saturating_add_signed(direction).min(MAX_TIER);
+                        if next != tier {
+                            mode = ScreenMode::SlimeGuide(next);
+                            renderer.draw_slime_guide(next);
+                            audio.play_sfx(Sfx::Move);
+                        }
+                        guide_repeat = if tapped { 18 } else { 6 };
+                    }
+                    guide_repeat = guide_repeat.saturating_sub(1);
+                } else {
+                    renderer.draw_controls_overlay(fx.tick);
+                }
+            }
+
             ScreenMode::Title => {
                 fx.update_title_ambient();
-                if controls_open {
-                    if input.is_just_pressed(Button::A)
-                        || input.is_just_pressed(Button::B)
-                        || input.is_just_pressed(Button::Start)
-                    {
-                        controls_open = false;
-                        renderer.clear_overlay();
-                        audio.play_sfx(Sfx::Switch);
-                    } else {
-                        renderer.draw_controls_overlay(fx.tick);
-                    }
+                let items = TitleItem::menu(&save_data);
+                let item_count = items.len();
+
+                if input.is_just_pressed(Button::Up) {
+                    menu_idx = (menu_idx + item_count - 1) % item_count;
+                    audio.play_sfx(Sfx::Move);
+                } else if input.is_just_pressed(Button::Down) {
+                    menu_idx = (menu_idx + 1) % item_count;
+                    audio.play_sfx(Sfx::Move);
+                }
+
+                let music_shortcut = input.is_just_pressed(Button::Select);
+                let item = if music_shortcut {
+                    TitleItem::Bgm
                 } else {
-                    let has_resume = save_data.active_run.is_some();
-                    let item_count = if has_resume { 4 } else { 3 };
-                    let bgm_row = item_count - 2;
-                    let controls_row = item_count - 1;
-
-                    if input.is_just_pressed(Button::Up) {
-                        menu_idx = (menu_idx + item_count - 1) % item_count;
-                        audio.play_sfx(Sfx::Move);
-                    } else if input.is_just_pressed(Button::Down) {
-                        menu_idx = (menu_idx + 1) % item_count;
-                        audio.play_sfx(Sfx::Move);
-                    }
-
-                    if menu_idx == bgm_row && input.is_just_pressed(Button::Left) {
-                        let (t, muted) = audio.step_menu_bgm(-1);
-                        save_data.bgm_track = t;
-                        save_data.bgm_muted = muted;
-                        storage.save(&save_data);
-                        audio.play_sfx(Sfx::Switch);
-                    } else if (menu_idx == bgm_row && input.is_just_pressed(Button::Right))
-                        || input.is_just_pressed(Button::Select)
-                    {
-                        let (t, muted) = audio.step_menu_bgm(1);
-                        save_data.bgm_track = t;
-                        save_data.bgm_muted = muted;
-                        storage.save(&save_data);
-                        audio.play_sfx(Sfx::Switch);
-                    } else if input.is_just_pressed(Button::A)
-                        || input.is_just_pressed(Button::Start)
-                    {
-                        let seed = frame_counter.wrapping_mul(0x9E37_79B9) ^ save_data.total_games;
-
-                        if has_resume && menu_idx == 0 {
-                            if let Some(ref run) = save_data.active_run {
+                    items[menu_idx]
+                };
+                let confirm =
+                    input.is_just_pressed(Button::A) || input.is_just_pressed(Button::Start);
+                let bgm_row = items[menu_idx] == TitleItem::Bgm;
+                let bgm_left = bgm_row && input.is_just_pressed(Button::Left);
+                let bgm_right = bgm_row && input.is_just_pressed(Button::Right);
+                if confirm || music_shortcut || bgm_left || bgm_right {
+                    match item {
+                        TitleItem::Play | TitleItem::Continue => {
+                            if let (TitleItem::Continue, Some(run)) = (item, &save_data.active_run)
+                            {
                                 game = GameState::from_saved_run(run, save_data.high_score);
                             } else {
+                                let seed =
+                                    frame_counter.wrapping_mul(0x9E37_79B9) ^ save_data.total_games;
                                 game = GameState::new(seed, save_data.high_score);
+                                save_data.snapshot_run(&game);
+                                storage.save(&save_data);
                             }
                             fx.reset(game.score);
                             is_new_best = false;
@@ -144,42 +160,30 @@ fn main(mut gba: Gba) -> ! {
                             save_max_wait = 0;
                             mode = ScreenMode::Playing;
                             audio.resume_bgm();
-                            audio.play_sfx(Sfx::Switch);
                             renderer.draw_play_static();
                             renderer.draw_play_dynamic(&game, &save_data, &fx, track_toast_timer);
-                        } else if (!has_resume && menu_idx == 0) || (has_resume && menu_idx == 1) {
-                            game = GameState::new(seed, save_data.high_score);
-                            save_data.snapshot_run(&game);
-                            storage.save(&save_data);
-                            fx.reset(0);
-                            is_new_best = false;
-                            run_start_best = save_data.high_score;
-                            celebrated_new_best = false;
-                            track_toast_timer = 0;
-                            save_dirty = false;
-                            save_debounce = 0;
-                            save_max_wait = 0;
-                            mode = ScreenMode::Playing;
-                            audio.resume_bgm();
-                            audio.play_sfx(Sfx::Switch);
-                            renderer.draw_play_static();
-                            renderer.draw_play_dynamic(&game, &save_data, &fx, track_toast_timer);
-                        } else if menu_idx == controls_row {
-                            controls_open = true;
-                            audio.play_sfx(Sfx::Switch);
+                        }
+                        TitleItem::SlimeGuide => {
+                            mode = ScreenMode::SlimeGuide(0);
+                            guide_repeat = 18;
+                            renderer.draw_slime_guide(0);
+                        }
+                        TitleItem::Controls => {
+                            mode = ScreenMode::Controls;
                             renderer.draw_controls_overlay(fx.tick);
-                        } else {
-                            let (t, muted) = audio.step_menu_bgm(1);
+                        }
+                        TitleItem::Bgm => {
+                            let (t, muted) = audio.step_menu_bgm(if bgm_left { -1 } else { 1 });
                             save_data.bgm_track = t;
                             save_data.bgm_muted = muted;
                             storage.save(&save_data);
-                            audio.play_sfx(Sfx::Switch);
                         }
                     }
+                    audio.play_sfx(Sfx::Switch);
+                }
 
-                    if mode == ScreenMode::Title {
-                        renderer.draw_title_menu(&save_data, menu_idx, fx.tick);
-                    }
+                if mode == ScreenMode::Title {
+                    renderer.draw_title_menu(&save_data, menu_idx, fx.tick);
                 }
             }
 
@@ -213,6 +217,7 @@ fn main(mut gba: Gba) -> ! {
                     }
 
                     // Aim dropper smoothly with D-Pad Left/Right (hold B for slow precision).
+                    let old_x = game.dropper_x;
                     let slow = input.is_pressed(Button::B);
                     let dir = tri_to_i8(input.x_tri());
                     if dir != 0 {
@@ -222,6 +227,11 @@ fn main(mut gba: Gba) -> ! {
                     } else if input.is_just_pressed(Button::R) {
                         game.move_dropper(1, true);
                     }
+                    aim_idle = if game.dropper_x == old_x {
+                        aim_idle.saturating_add(1)
+                    } else {
+                        0
+                    };
 
                     // Drop current treat with A.
                     let mut dropped_now = false;
@@ -312,7 +322,11 @@ fn main(mut gba: Gba) -> ! {
                         if save_dirty {
                             save_debounce = save_debounce.saturating_sub(1);
                             save_max_wait = save_max_wait.saturating_sub(1);
-                            if save_debounce == 0 || save_max_wait == 0 || step.new_high_score {
+                            // SRAM writes can take more than one frame. Coalesce
+                            // high scores with the run and wait for a break in aiming.
+                            if aim_idle >= AUTOSAVE_AIM_IDLE_FRAMES
+                                && (save_debounce == 0 || save_max_wait == 0)
+                            {
                                 save_data.snapshot_run(&game);
                                 storage.save(&save_data);
                                 save_dirty = false;
@@ -469,7 +483,7 @@ fn main(mut gba: Gba) -> ! {
         // Mix audio and commit frame on VBlank!
         audio.frame();
         let mut frame = gfx.frame();
-        renderer.show(&mut frame, mode, controls_open, &game, &fx);
+        renderer.show(&mut frame, mode, &game, &fx);
         frame.commit();
     }
 }

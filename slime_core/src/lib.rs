@@ -258,6 +258,107 @@ mod tests {
     }
 
     #[test]
+    fn pip_in_either_corner_compresses_without_being_swallowed() {
+        for wall in [0, JAR_WIDTH_PX] {
+            let mut game = GameState::new(1, 0);
+            for (tier, y) in [(0, JAR_HEIGHT_PX - 5), (6, 35)] {
+                let r = fruit_def(tier).radius_px;
+                game.push_fruit(test_body(tier, (wall - r).abs(), y, 0, 0));
+            }
+            let mut peak = 0;
+            for _ in 0..90 {
+                game.step_frame();
+                let [a, b] = game.active_fruits() else {
+                    panic!("expected two slimes")
+                };
+                let dist_sq = (a.x - b.x).pow(2) + (a.y - b.y).pow(2);
+                let depth = a.radius_fp() + b.radius_fp() - isqrt_u32(dist_sq as u32) as i32;
+                peak = peak.max(depth);
+            }
+            assert!((FP_ONE / 2..=FP_ONE * 5 / 4).contains(&peak));
+        }
+    }
+
+    #[test]
+    fn pressure_holds_a_squash_until_the_weight_is_lifted() {
+        let mut game = GameState::new(1, 0);
+        game.push_fruit(test_body(2, 80, JAR_HEIGHT_PX - 9, 0, 0));
+        game.push_fruit(test_body(6, 80, 0, 0, 0));
+        for _ in 0..90 {
+            game.step_frame();
+        }
+        let lower = *game.active_fruits().iter().find(|f| f.tier == 2).unwrap();
+        assert!(lower.is_sleeping());
+        assert!(
+            lower.squish_fp() >= 16,
+            "still flattened after the impact settles"
+        );
+        for _ in 0..60 {
+            game.step_frame();
+            let f = game.active_fruits().iter().find(|f| f.tier == 2).unwrap();
+            assert_eq!(f.squish_fp(), lower.squish_fp());
+            assert_eq!(
+                (f.x_px(), f.y_px(), f.angle),
+                (lower.x_px(), lower.y_px(), lower.angle)
+            );
+        }
+
+        game.fruits[0] = lower;
+        game.fruit_count = 1;
+        game.step_frame();
+        assert!((1..lower.squish_fp()).contains(&game.fruits[0].squish_fp()));
+        for _ in 0..10 {
+            game.step_frame();
+        }
+        assert_eq!(game.fruits[0].squish_fp(), 0);
+    }
+
+    #[test]
+    fn side_pressure_makes_slimes_taller() {
+        let mut game = GameState::new(1, 0);
+        game.push_fruit(test_body(3, 11, JAR_HEIGHT_PX - 11, 0, 0));
+        game.push_fruit(test_body(4, 32, JAR_HEIGHT_PX - 13, 0, 0));
+        for _ in 0..4 {
+            game.step_frame();
+        }
+        assert!(game.active_fruits().iter().all(|f| f.squish_fp() < 0));
+    }
+
+    #[test]
+    fn repeated_corner_drops_keep_settled_compression_proportional_to_size() {
+        for (seed, wall) in [(29, 0), (18, JAR_WIDTH_FP)] {
+            let mut game = GameState::new(seed, 0);
+            let mut settled_pairs = 0;
+            for frame in 0..1600 {
+                if frame < 1400 && frame % 45 == 0 {
+                    game.dropper_x = wall;
+                    game.clamp_dropper_x();
+                    game.drop_current();
+                }
+                game.step_frame();
+                let bodies = game.active_fruits();
+                for (i, a) in bodies.iter().enumerate() {
+                    for b in &bodies[i + 1..] {
+                        if !a.is_sleeping() || !b.is_sleeping() {
+                            continue;
+                        }
+                        let dx = (a.x - b.x) >> 4;
+                        let dy = (a.y - b.y) >> 4;
+                        let limit = a.radius_fp().min(b.radius_fp()) / 4 + FP_ONE / 2;
+                        let min_dist = (a.radius_fp() + b.radius_fp() - limit) >> 4;
+                        assert!(
+                            dx * dx + dy * dy >= min_dist * min_dist,
+                            "settled overlap at wall {wall} on frame {frame}"
+                        );
+                        settled_pairs += 1;
+                    }
+                }
+            }
+            assert!(settled_pairs > 0);
+        }
+    }
+
+    #[test]
     fn dense_40_slime_stack_remains_stable_and_bounded() {
         let mut game = GameState::new(1337, 0);
         // Pack 35 alternating non-merging small/medium slimes densely into the cauldron.
@@ -284,21 +385,18 @@ mod tests {
         }
 
         // Verify settled pile enters calm sleep with zero rendered pixel jitter!
-        let snap: std::vec::Vec<(i32, i32)> = game
-            .active_fruits()
-            .iter()
-            .map(|f| (f.x_px(), f.y_px()))
-            .collect();
-        let mut jitter_moves = 0usize;
+        let pose = |f: &FruitBody| (f.x_px(), f.y_px(), f.angle, f.squish_fp());
+        let snap: std::vec::Vec<_> = game.active_fruits().iter().map(pose).collect();
         for _ in 0..30 {
             game.step_frame();
-            for (idx, f) in game.active_fruits().iter().enumerate() {
-                if idx < snap.len() && (f.x_px(), f.y_px()) != snap[idx] {
-                    jitter_moves += 1;
-                }
-            }
+            assert!(
+                game.active_fruits()
+                    .iter()
+                    .map(pose)
+                    .eq(snap.iter().copied()),
+                "settled pile must hold its positions, rotations and shapes"
+            );
         }
-        assert_eq!(jitter_moves, 0, "settled pile must not shake or jitter");
     }
 
     #[test]

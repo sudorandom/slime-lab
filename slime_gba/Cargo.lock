@@ -570,6 +570,7 @@ name = "slime_gba"
 version = "0.1.0"
 dependencies = [
  "agb",
+ "image",
  "slime_core",
 ]
 

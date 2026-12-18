@@ -26,7 +26,8 @@ Load `slime-lab.gba` in any GBA emulator (mGBA, RetroArch, OpenEmu, Delta) or co
 ## Gameplay & Features
 
 - **11 Glowing RPG Slimes**: Drop and fuse Mana Pips, Dew Slimes, Moss Slimes, Amber Slimes, Ruby Flame Slimes, Amethyst Crystal Slimes, Spectral Wisps, Elixir Potion Slimes, Runic Golem Slimes, and Horned Wyrm Slimes inside a riveted cast-iron cauldron to brew a crowned King Slime. Merging two King Slimes triggers a +1000 Royal Fusion.
-- **Rolling, squishy slimes** turn as they roll across the cauldron or tumble off other slimes. Smaller slimes turn faster over the same distance. Hard landings and merges make them briefly flatten and spring back.
+- **Slime Guide** on the title screen shows all 11 slimes in merge order. Tap or hold the D-pad up or down to browse portraits, then press `B` to return.
+- **Rolling, squishy slimes** turn as they roll across the cauldron or tumble off other slimes. Smaller slimes turn faster over the same distance. Slimes flatten under a pile, stretch taller when squeezed from the sides, and spring back when the pressure lifts.
 - **60 FPS Zero-Division Fixed-Point Physics** uses Q24.8 integer circle physics on the ARM7TDMI CPU with packed dense storage and precomputed reciprocal, mass-ratio, and rolling tables.
 - **Full-Width Cauldron & Slim Top HUD**: A wide 208x120 riveted cast-iron cauldron spans almost the entire 240x160 GBA screen beneath a compact 1-row (8 px) top bar showing score, best score (plus active chain, boil-over alerts, and BGM toasts), and the next slime icon. A floating enchanted wizard hat projects a dotted aim line into the cauldron.
 - **4-Track 16-Bit RPG Apothecary Soundtrack**: Four original 18157 Hz seamlessly looping tracks (`POTION`, `TAVERN`, `ARCANE`, `DUNGEON`) plus 9 phase-clean alchemy SFX routed across dedicated non-overlapping mixer channels. Press `SELECT` during play to cycle tracks live, or toggle audio from the Title or Pause menu.

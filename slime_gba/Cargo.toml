@@ -7,6 +7,9 @@ edition = "2021"
 agb = "0.25"
 slime_core = { path = "../slime_core" }
 
+[build-dependencies]
+image = { version = "0.24", default-features = false, features = ["png"] }
+
 [profile.dev]
 opt-level = 3
 debug = true

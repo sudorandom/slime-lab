@@ -14,6 +14,8 @@ agb::include_aseprite!(
     16x16 "assets/spr_fruits_16.png",
     32x32 "assets/spr_fruits_32.png",
     64x64 "assets/spr_fruits_64.png",
+    16x16 "$OUT_DIR/roll_16.png",
+    32x32 "$OUT_DIR/roll_32.png",
     32x16 "assets/spr_cloud.png",
     8x8 "assets/spr_fx.png",
     32x16 "assets/spr_badges.png",

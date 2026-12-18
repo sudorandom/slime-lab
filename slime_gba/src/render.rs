@@ -1,5 +1,7 @@
 //! Cached tilemaps and hardware sprite rendering for Slime Lab GBA (240x160).
 
+extern crate alloc;
+
 use agb::display::{
     object::{AffineMatrixObject, AffineMode, Object, ObjectAffine, SpriteVram},
     tile_data::TileData,
@@ -7,8 +9,10 @@ use agb::display::{
     AffineMatrix, GraphicsFrame, Priority,
 };
 use agb::fixnum::Num;
+use alloc::boxed::Box;
 use slime_core::{
-    fruit_def, GameState, SaveData, BGM_TRACK_COUNT, JAR_HEIGHT_PX, JAR_WIDTH_PX, NUM_TIERS,
+    fruit_def, FruitBody, GameState, SaveData, BGM_TRACK_COUNT, INV_DIST_Q4, JAR_HEIGHT_PX,
+    JAR_WIDTH_PX, MAX_FRUITS, NUM_TIERS,
 };
 
 use crate::assets::{backgrounds, sprites};
@@ -38,15 +42,40 @@ pub const HELD_FRUIT_SCREEN_Y: i32 = JAR_PX_Y - 7; // 25
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenMode {
     Title,
+    Controls,
+    SlimeGuide(u8),
     Playing,
     Paused,
     GameOver,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TitleItem {
+    Continue,
+    Play,
+    SlimeGuide,
+    Bgm,
+    Controls,
+}
+
+impl TitleItem {
+    pub fn menu(save: &SaveData) -> &'static [Self] {
+        const ITEMS: [TitleItem; 5] = [
+            TitleItem::Continue,
+            TitleItem::Play,
+            TitleItem::SlimeGuide,
+            TitleItem::Bgm,
+            TitleItem::Controls,
+        ];
+        &ITEMS[usize::from(save.active_run.is_none())..]
+    }
+}
+
 /// Thin wrapper around `RegularBackground` caching current tile indices to avoid redundant VRAM writes.
 pub struct CachedBg {
     bg: RegularBackground,
-    cache: [u16; CACHE_LEN],
+    // Keep the four tile caches out of the small IWRAM stack.
+    cache: Box<[u16; CACHE_LEN]>,
 }
 
 impl CachedBg {
@@ -57,7 +86,7 @@ impl CachedBg {
                 RegularBackgroundSize::Background32x32,
                 TileFormat::FourBpp,
             ),
-            cache: [TILE_BLANK; CACHE_LEN],
+            cache: Box::new([TILE_BLANK; CACHE_LEN]),
         }
     }
 
@@ -126,6 +155,66 @@ impl CachedBg {
     }
 }
 
+/// The GBA can display 32 different affine matrices per frame. Keep the
+/// previous frame's matrices so a compressed pile costs no new allocations.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Pose {
+    rotation: u8,
+    squish: i8,
+    widen: i8,
+}
+
+impl Pose {
+    fn matrix(self) -> AffineMatrixObject {
+        let s = self.squish as i32;
+        // The inverse scale acts in screen space, independent of face rotation.
+        let scale = AffineMatrix::from_scale(
+            (
+                Num::from_raw(256 - self.widen as i32),
+                Num::from_raw(256 + s + ((s * s) >> 8)),
+            )
+                .into(),
+        );
+        (slime_rotation(self.rotation as usize) * scale).into()
+    }
+}
+
+// OBJ rendering has 1210 cycles per scanline with HBlank interval free off.
+// Charge the entire bounding box to each eight-line band it touches, including
+// transparent pixels. A regular sprite costs its width, an affine one 10 + 2w.
+#[derive(Default)]
+struct SpriteBudget([u16; SCREEN_TILES_H as usize]);
+
+impl SpriteBudget {
+    #[inline(always)]
+    fn rows(&mut self, y: i32, height: i32) -> &mut [u16] {
+        let start = (y.max(0) as usize / 8).min(self.0.len());
+        let end = ((y + height).max(0) as usize).div_ceil(8).min(self.0.len());
+        &mut self.0[start..end]
+    }
+
+    #[inline(always)]
+    fn reserve(&mut self, y: i32, height: i32, width: u16) {
+        for cost in self.rows(y, height) {
+            *cost += width;
+        }
+    }
+
+    #[inline(always)]
+    fn try_add(&mut self, y: i32, height: i32, extra: u16) -> bool {
+        let rows = self.rows(y, height);
+        for &cost in &*rows {
+            if cost + extra > 1200 {
+                return false;
+            }
+        }
+        for cost in rows {
+            *cost += extra;
+        }
+        true
+    }
+}
+
 pub struct Renderer {
     pub bg_back: CachedBg,
     pub bg_jar: CachedBg,
@@ -133,7 +222,9 @@ pub struct Renderer {
     pub bg_overlay: CachedBg,
     /// Pre-loaded OBJ VRAM handles so per-frame sprite submission skips all HashMap lookups.
     slime_vram: [SpriteVram; NUM_TIERS],
+    rolls: [[SpriteVram; 7]; 6],
     rotations: [AffineMatrixObject; 128],
+    poses: [(Pose, AffineMatrixObject); MAX_FRUITS],
     hat_vram: [SpriteVram; 2],
     fx_vram: [SpriteVram; 8],
     badge_vram: [SpriteVram; 6],
@@ -153,7 +244,17 @@ impl Renderer {
             bg_ui: CachedBg::new(Priority::P1),
             bg_overlay: CachedBg::new(Priority::P0),
             slime_vram,
+            rolls: core::array::from_fn(|tier| {
+                core::array::from_fn(|i| {
+                    SpriteVram::from(if tier < 2 {
+                        sprites::ROLL_16.sprite(tier * 7 + i)
+                    } else {
+                        sprites::ROLL_32.sprite((tier - 2) * 7 + i)
+                    })
+                })
+            }),
             rotations: core::array::from_fn(|i| slime_rotation(i).into()),
+            poses: core::array::from_fn(|_| Default::default()),
             hat_vram,
             fx_vram,
             badge_vram,
@@ -178,116 +279,57 @@ impl Renderer {
 
     pub fn draw_title_menu(&mut self, save: &SaveData, selected: usize, tick: u32) {
         let blink = (tick / 16).is_multiple_of(2);
-        let has_resume = save.active_run.is_some();
-        let bgm_val = bgm_value_label(save);
-
+        let items = TitleItem::menu(save);
         let px = 4;
         let pw = 22;
         let py = 10;
-        let ph = if has_resume { 8 } else { 7 };
-
-        for y in (py + ph)..SCREEN_TILES_H {
-            for x in px..(px + pw) {
-                self.bg_ui.clear_tile(x, y);
-            }
-        }
+        let ph = items.len() as i32 + 4;
 
         draw_frame_border(&mut self.bg_ui, px, py, pw, ph, &tile_ids::MODAL_FRAME);
-
-        if has_resume {
-            let saved_score = save.active_run.as_ref().map(|r| r.score).unwrap_or(0);
-            draw_pill_row_score(
-                &mut self.bg_ui,
-                px,
-                pw,
-                11,
-                "Continue",
-                saved_score,
-                selected == 0,
-                blink,
-            );
+        for (i, &item) in items.iter().enumerate() {
+            let y = py + 1 + i as i32;
+            let (label, value) = match item {
+                TitleItem::Continue => {
+                    let score = save.active_run.as_ref().map_or(0, |run| run.score);
+                    draw_pill_row_score(
+                        &mut self.bg_ui,
+                        px,
+                        pw,
+                        y,
+                        "Continue",
+                        score,
+                        selected == i,
+                        blink,
+                    );
+                    continue;
+                }
+                TitleItem::Play if save.active_run.is_some() => ("New Game", None),
+                TitleItem::Play => ("Play Game", None),
+                TitleItem::SlimeGuide => ("Slime Guide", None),
+                TitleItem::Bgm => ("BGM", Some(bgm_value_label(save))),
+                TitleItem::Controls => ("Controls", None),
+            };
             draw_pill_row(
                 &mut self.bg_ui,
                 px,
                 pw,
-                12,
-                "New Game",
-                None,
-                selected == 1,
+                y,
+                label,
+                value,
+                selected == i,
                 blink,
-            );
-            draw_pill_row(
-                &mut self.bg_ui,
-                px,
-                pw,
-                13,
-                "BGM",
-                Some(bgm_val),
-                selected == 2,
-                blink,
-            );
-            draw_pill_row(
-                &mut self.bg_ui,
-                px,
-                pw,
-                14,
-                "Controls",
-                None,
-                selected == 3,
-                blink,
-            );
-            draw_divider(&mut self.bg_ui, px, pw, 15);
-            draw_modal_stat_row(
-                &mut self.bg_ui,
-                px,
-                pw,
-                16,
-                Some(tile_ids::ICON_CROWN_CARD),
-                "Best",
-                save.high_score,
-            );
-        } else {
-            draw_pill_row(
-                &mut self.bg_ui,
-                px,
-                pw,
-                11,
-                "Play Game",
-                None,
-                selected == 0,
-                blink,
-            );
-            draw_pill_row(
-                &mut self.bg_ui,
-                px,
-                pw,
-                12,
-                "BGM",
-                Some(bgm_val),
-                selected == 1,
-                blink,
-            );
-            draw_pill_row(
-                &mut self.bg_ui,
-                px,
-                pw,
-                13,
-                "Controls",
-                None,
-                selected == 2,
-                blink,
-            );
-            draw_divider(&mut self.bg_ui, px, pw, 14);
-            draw_modal_stat_row(
-                &mut self.bg_ui,
-                px,
-                pw,
-                15,
-                Some(tile_ids::ICON_CROWN_CARD),
-                "Best",
-                save.high_score,
             );
         }
+        draw_divider(&mut self.bg_ui, px, pw, py + ph - 3);
+        draw_modal_stat_row(
+            &mut self.bg_ui,
+            px,
+            pw,
+            py + ph - 2,
+            Some(tile_ids::ICON_CROWN_CARD),
+            "Best",
+            save.high_score,
+        );
 
         let hint_y = 19;
         for x in 0..SCREEN_TILES_W {
@@ -446,11 +488,68 @@ impl Renderer {
     }
 
     // =========================================================================
-    // Modal Overlays (Controls, Pause, Game Over)
+    // Modal Overlays (Slime Guide, Controls, Pause, Game Over)
     // =========================================================================
 
     pub fn clear_overlay(&mut self) {
         self.bg_overlay.clear_all();
+    }
+
+    pub fn draw_slime_guide(&mut self, selected: u8) {
+        const VISIBLE: u8 = 6;
+        let bg = &mut self.bg_overlay;
+        draw_scrim_outside(bg, 1, 1, 28, 18);
+        draw_ribbon_modal_frame(bg, 1, 1, 28, 18, "Slime Guide", true);
+        // Keep the cursor near the middle until either end of the list.
+        let first = selected
+            .saturating_sub(VISIBLE / 2)
+            .min(NUM_TIERS as u8 - VISIBLE);
+        for row in 0..VISIBLE {
+            let tier = first + row;
+            let y = 5 + i32::from(row) * 2;
+            let active = tier == selected;
+            draw_modal_blank_row(bg, 1, 17, y - 1);
+            draw_pill_row(bg, 1, 17, y, fruit_def(tier).name, None, active, false);
+            bg.set_tile(3, y, tile_ids::mini_fruit_tile(tier, active));
+        }
+
+        let well = &tile_ids::WELL_FRAME;
+        draw_frame_border(bg, 17, 4, 11, 11, well);
+        for y in 5..14 {
+            for x in 18..27 {
+                bg.set_tile(x, y, well.c);
+            }
+        }
+        // Display the one-based position in merge order.
+        let digits = |n: u8| [b'0' + n / 10, b'0' + n % 10];
+        let mut counter = *b" Tier 00/00";
+        counter[6..8].copy_from_slice(&digits(selected + 1));
+        counter[9..11].copy_from_slice(&digits(NUM_TIERS as u8));
+        for (i, ch) in counter.into_iter().enumerate() {
+            bg.set_tile(17 + i as i32, 15, tile_ids::font_card(ch));
+        }
+        draw_divider(bg, 1, 28, 16);
+        draw_modal_center_soft(bg, 1, 28, 17, "Up/Down: Scroll  B: Back");
+    }
+
+    fn show_guide_slime(&self, frame: &mut GraphicsFrame<'_>, tier: u8) {
+        // Double the smaller sprites so their faces are visible in the preview.
+        let sprite = self.slime_vram[tier as usize].clone();
+        let size = i32::from(fruit_def(tier).sprite_size);
+        let (cx, cy) = (180, 76);
+        if size < 64 {
+            let half = Num::from_raw(128);
+            let zoom = AffineMatrix::from_scale((half, half).into());
+            let mut obj = ObjectAffine::new(sprite, zoom.into(), AffineMode::AffineDouble);
+            obj.set_pos((cx - size, cy - size))
+                .set_priority(Priority::P0);
+            obj.show(frame);
+        } else {
+            let mut obj = Object::new(sprite);
+            obj.set_pos((cx - size / 2, cy - size / 2))
+                .set_priority(Priority::P0);
+            obj.show(frame);
+        }
     }
 
     pub fn draw_controls_overlay(&mut self, tick: u32) {
@@ -660,23 +759,29 @@ impl Renderer {
     // =========================================================================
 
     pub fn show(
-        &self,
+        &mut self,
         frame: &mut GraphicsFrame<'_>,
         mode: ScreenMode,
-        show_overlay: bool,
         game: &GameState,
         fx: &FxState,
     ) {
         self.bg_back.show(frame);
-        if mode != ScreenMode::Title {
+        let on_title = matches!(
+            mode,
+            ScreenMode::Title | ScreenMode::Controls | ScreenMode::SlimeGuide(_)
+        );
+        if !on_title {
             self.bg_jar.show(frame);
         }
         self.bg_ui.show(frame);
-        if show_overlay || mode == ScreenMode::Paused || mode == ScreenMode::GameOver {
+        if !matches!(mode, ScreenMode::Title | ScreenMode::Playing) {
             self.bg_overlay.show(frame);
         }
 
-        if mode == ScreenMode::Title {
+        if on_title {
+            if let ScreenMode::SlimeGuide(tier) = mode {
+                self.show_guide_slime(frame, tier);
+            }
             for p in fx.particles.iter() {
                 if !p.active {
                     continue;
@@ -690,8 +795,10 @@ impl Renderer {
 
         let (sx, sy) = fx.shake_offset();
 
+        let mut budget = SpriteBudget::default();
         // 1. Celebratory Popup Badge
         if fx.badge.active && mode == ScreenMode::Playing {
+            budget.reserve(fx.badge.y_fp >> 8, 16, 32);
             let mut obj = Object::new(self.badge_vram[fx.badge.frame_idx].clone());
             obj.set_pos((fx.badge.x, fx.badge.y_fp >> 8))
                 .set_priority(Priority::P1);
@@ -704,6 +811,7 @@ impl Renderer {
                 continue;
             }
             let mut obj = Object::new(self.fx_vram[p.sprite_frame()].clone());
+            budget.reserve(p.y >> 8, 8, 8);
             obj.set_pos((p.x >> 8, p.y >> 8)).set_priority(Priority::P1);
             obj.show(frame);
         }
@@ -721,6 +829,7 @@ impl Renderer {
             } else {
                 8
             };
+            budget.reserve(hat_y, 16, 32);
             let mut cloud = Object::new(self.hat_vram[cloud_frame].clone());
             cloud
                 .set_pos((drop_screen_x - 16, hat_y))
@@ -730,6 +839,7 @@ impl Renderer {
             if game.drop_cooldown == 0 {
                 let cur_idx = (game.current_tier as usize).min(NUM_TIERS - 1);
                 let half = tile_ids::fruit_sprite(game.current_tier).1;
+                budget.reserve(HELD_FRUIT_SCREEN_Y - half, 2 * half, (2 * half) as u16);
                 let mut held = Object::new(self.slime_vram[cur_idx].clone());
                 held.set_pos((drop_screen_x - half, HELD_FRUIT_SCREEN_Y - half))
                     .set_priority(Priority::P1);
@@ -740,6 +850,7 @@ impl Renderer {
                 let mut y = start_y;
                 let mut segs = 0usize;
                 while y + 4 < land_y && segs < 10 {
+                    budget.reserve(y - 4, 8, 8);
                     let mut dot = Object::new(self.fx_vram[tile_ids::SPR_FX_AIM_DOT].clone());
                     dot.set_pos((drop_screen_x - 4, y))
                         .set_priority(Priority::P2);
@@ -750,63 +861,159 @@ impl Renderer {
             }
         }
 
-        // The GBA has 32 affine slots. On crowded boards share 31 nonzero
-        // rotations, leaving one slot for an impact. Upright sprites use none.
-        let crowded = game.fruit_count() > 32;
-        let mut can_squish = true;
-        for f in game.active_fruits() {
-            let idx = (f.tier as usize).min(NUM_TIERS - 1);
-            let half = tile_ids::fruit_sprite(f.tier).1;
-            let pop_hop = if f.pop_timer > 5 {
-                2
-            } else if f.pop_timer > 0 {
-                1
-            } else {
-                0
-            };
-            let px = JAR_PX_X + f.x_px() - half - sx;
-            let py = JAR_PX_Y + f.y_px() - half - sy - pop_hop;
+        self.show_slimes(frame, game, sx, sy, budget);
+    }
 
-            if !(-64..=240).contains(&px) || !(-64..=160).contains(&py) {
+    #[cfg_attr(target_arch = "arm", link_section = ".iwram.slimes")]
+    #[inline(never)]
+    fn show_slimes(
+        &mut self,
+        frame: &mut GraphicsFrame<'_>,
+        game: &GameState,
+        sx: i32,
+        sy: i32,
+        mut budget: SpriteBudget,
+    ) {
+        // Draw small slimes in front. The physics sweep reorders left edges
+        // constantly at a wall, which must never swap which face is visible.
+        let bodies = game.active_fruits();
+        let mut ends = [0usize; NUM_TIERS];
+        let mut order = [0u8; MAX_FRUITS];
+        for f in bodies {
+            ends[f.tier as usize] += 1;
+        }
+        for i in 1..NUM_TIERS {
+            ends[i] += ends[i - 1];
+        }
+        for (i, f) in bodies.iter().enumerate().rev() {
+            let end = &mut ends[f.tier as usize];
+            *end -= 1;
+            order[*end] = i as u8;
+        }
+        let affine = plan_slimes(bodies, &order[..bodies.len()], sy, &mut budget);
+        for (rank, &i) in order[..bodies.len()].iter().enumerate() {
+            let f = &bodies[i as usize];
+            let idx = (f.tier as usize).min(NUM_TIERS - 1);
+            let half = fruit_def(f.tier).sprite_size as i32 / 2;
+            let px = JAR_PX_X + f.x_px() - half - sx;
+            let py = slime_y(f, sy) - half;
+            if !affine[i as usize] {
+                let step = if idx < self.rolls.len() {
+                    f.angle.wrapping_add(2048) >> 12
+                } else {
+                    (f.angle.wrapping_add(16384) >> 15) * 8
+                };
+                let flip = step >= 8;
+                let sprite = if step & 7 == 0 {
+                    &self.slime_vram[idx]
+                } else {
+                    &self.rolls[idx][(step & 7) as usize - 1]
+                };
+                // A flipped sprite pivots about the half pixel to the left
+                // and above the affine origin. Compensate on both axes.
+                let mut obj = Object::new(sprite.clone());
+                obj.set_hflip(flip)
+                    .set_vflip(flip)
+                    .set_pos((px + i32::from(flip), py + i32::from(flip)))
+                    .set_priority(Priority::P1);
+                obj.show(frame);
                 continue;
             }
 
-            let rotation = if crowded {
-                (f.angle.wrapping_add(1024) >> 11) as usize * 4
-            } else {
-                (f.angle.wrapping_add(256) >> 9) as usize
+            let rotation = (f.angle.wrapping_add(256) >> 9) as u8;
+            let squish = visual_squish(f);
+            let radius = fruit_def(f.tier).radius_px;
+            let wall = f.x_px().min(JAR_WIDTH_PX - f.x_px()).max(radius);
+            let width_limit = 256 - ((radius * INV_DIST_Q4[wall as usize] as i32 + 255) >> 8);
+            let pose = Pose {
+                rotation,
+                squish: squish as i8,
+                widen: squish.min(width_limit) as i8,
             };
-            let squish = if can_squish { f.squish_fp() } else { 0 };
-            let sprite = self.slime_vram[idx].clone();
-            if squish != 0 {
-                can_squish = !crowded;
-                // Inverse scaling in screen space keeps compression vertical as
-                // the face turns. Offset the centre to keep the base planted.
-                let scale = AffineMatrix::from_scale(
-                    (
-                        Num::from_raw(256 - squish),
-                        Num::from_raw(256 + squish + ((squish * squish) >> 8)),
-                    )
-                        .into(),
-                );
-                let matrix = slime_rotation(rotation) * scale;
-                let offset = (fruit_def(f.tier).radius_px * squish + 128) >> 8;
-                let mut obj = ObjectAffine::new(sprite, matrix.into(), AffineMode::AffineDouble);
-                obj.set_pos((px - half, py - half + offset))
-                    .set_priority(Priority::P1);
-                obj.show(frame);
-            } else if rotation == 0 {
-                let mut obj = Object::new(sprite);
-                obj.set_pos((px, py)).set_priority(Priority::P1);
-                obj.show(frame);
+            // Index from the large end so adding a pip or changing its render
+            // mode doesn't invalidate the matrices of the rest of the pile.
+            let slot = &mut self.poses[bodies.len() - 1 - rank];
+            if slot.0 != pose {
+                let matrix = if squish == 0 {
+                    self.rotations[rotation as usize].clone()
+                } else {
+                    pose.matrix()
+                };
+                *slot = (pose, matrix);
+            }
+            // Hold the lower edge against the supporting slime or floor.
+            let offset = (radius * squish + 128) >> 8;
+            let (mode, pad) = if squish != 0
+                && radius * (256 + squish.abs()) >= (half - 1) * 256
+                && budget.try_add(py + offset - half, 4 * half, (10 + 8 * half) as u16)
+            {
+                (AffineMode::AffineDouble, half)
             } else {
-                let mut obj =
-                    ObjectAffine::new(sprite, self.rotations[rotation].clone(), AffineMode::Affine);
-                obj.set_pos((px, py)).set_priority(Priority::P1);
-                obj.show(frame);
+                (AffineMode::Affine, 0)
+            };
+            let mut obj = ObjectAffine::new(self.slime_vram[idx].clone(), slot.1.clone(), mode);
+            obj.set_pos((px - pad, py - pad + offset))
+                .set_priority(Priority::P1);
+            obj.show(frame);
+        }
+    }
+}
+
+#[cfg_attr(target_arch = "arm", link_section = ".iwram.slimes")]
+#[cfg_attr(target_arch = "arm", instruction_set(arm::a32))]
+fn plan_slimes(
+    bodies: &[FruitBody],
+    order: &[u8],
+    sy: i32,
+    budget: &mut SpriteBudget,
+) -> [bool; MAX_FRUITS] {
+    // Reserve room for every slime first. Upgrade large sprites first since
+    // fine rotation is most visible there. Keep drawing order independent.
+    let mut spans = [(0i16, 0u8, 0u8); MAX_FRUITS];
+    for (i, f) in bodies.iter().enumerate() {
+        let def = fruit_def(f.tier);
+        let size = def.sprite_size as i32;
+        let s = visual_squish(f);
+        let offset = (def.radius_px * s + 128) >> 8;
+        // Cover both the regular sprite and the offset of a compressed affine sprite.
+        let y = slime_y(f, sy) - size / 2 + offset.min(0);
+        let height = size + offset.max(1) - offset.min(0);
+        budget.reserve(y, height, size as u16);
+        if f.angle.wrapping_add(256) >> 9 != 0 || s != 0 {
+            spans[i] = (y as i16, height as u8, def.sprite_size + 10);
+        }
+    }
+    let mut affine = [false; MAX_FRUITS];
+    // Keep some CPU time for the contact solver when the jar fills. Each
+    // additional slime past 30 trades one matrix update for a baked pose.
+    let mut slots = 32 - bodies.len().saturating_sub(30);
+    for &i in order.iter().rev() {
+        let (y, height, extra) = spans[i as usize];
+        if extra != 0 && budget.try_add(y as i32, height as i32, extra as u16) {
+            affine[i as usize] = true;
+            slots -= 1;
+            if slots == 0 {
+                break;
             }
         }
     }
+    affine
+}
+
+#[inline(always)]
+fn visual_squish(f: &FruitBody) -> i32 {
+    let s = f.squish_fp();
+    if s.abs() < 6 {
+        0
+    } else {
+        s
+    }
+}
+
+#[inline(always)]
+fn slime_y(f: &FruitBody, sy: i32) -> i32 {
+    let hop = i32::from(f.pop_timer > 0) + i32::from(f.pop_timer > 5);
+    JAR_PX_Y + f.y_px() - sy - hop
 }
 
 fn slime_rotation(index: usize) -> AffineMatrix {
