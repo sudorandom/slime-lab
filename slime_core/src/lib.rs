@@ -114,21 +114,85 @@ mod tests {
         assert!(!game.can_drop());
 
         let mut landing_sounds = 0u32;
+        let mut rebounded = false;
         for _ in 0..120 {
             let out = game.step_frame();
+            let f = &game.active_fruits()[0];
+            assert_eq!(f.angle, 0, "a straight drop should not spin");
             if out.first_landed {
                 landing_sounds += 1;
+                assert!(f.squish_fp() > 0);
             }
+            rebounded |= f.squish_fp() < 0;
         }
+        assert!(rebounded);
         assert_eq!(
             landing_sounds, 1,
             "dropped piece must trigger landing tap exactly once"
         );
         assert!(game.can_drop());
         let f = game.active_fruits()[0];
+        assert_eq!(f.squish_fp(), 0);
         assert_eq!(f.y, JAR_HEIGHT_FP - fruit_def(4).radius_fp());
         assert!(f.vy.abs() <= 4);
         assert!(!game.game_over);
+    }
+
+    #[test]
+    fn floor_roll_matches_distance_and_radius_then_stops_in_place() {
+        for tier in [0, 4, MAX_TIER] {
+            let r = fruit_def(tier).radius_px;
+            for dir in [-1, 1] {
+                let mut game = GameState::new(1, 0);
+                game.push_fruit(test_body(tier, 100, JAR_HEIGHT_PX - r, dir * 512, 0));
+                let mut turn = 0;
+                for _ in 0..120 {
+                    game.step_frame();
+                    let f = &game.active_fruits()[0];
+                    turn += i32::from(f.omega);
+                    assert_eq!(f.angle, turn as u16);
+                }
+                let f = &game.active_fruits()[0];
+                let travel = f.x - 100 * FP_ONE;
+                assert!(travel * dir > 10 * FP_ONE);
+                let expected = travel * 10430 / (r * FP_ONE);
+                assert!(
+                    (turn - expected).abs() < 65536 / 360,
+                    "tier {tier} rolled {turn} units, expected {expected} within one degree"
+                );
+                assert!(f.is_sleeping());
+                assert_eq!(f.omega, 0);
+                let angle = f.angle;
+                game.step_frame();
+                assert_eq!(game.active_fruits()[0].angle, angle);
+            }
+        }
+    }
+
+    #[test]
+    fn airborne_merge_blends_across_angle_wrap_and_carries_spin() {
+        let mut game = GameState::new(1, 0);
+        let mut left = test_body(0, 60, 30, 0, 0);
+        left.angle = 62000;
+        left.omega = 500;
+        let mut right = test_body(0, 70, 30, 0, 0);
+        right.angle = 1536;
+        right.omega = 300;
+        game.push_fruit(left);
+        game.push_fruit(right);
+
+        assert_eq!(game.step_frame().merge_count, 1);
+        let merged = game.active_fruits()[0];
+        assert!(merged.squish_fp() > 0);
+        assert!((0..400).contains(&merged.omega));
+        assert_eq!(merged.angle, 64536 + merged.omega as u16);
+        game.step_frame();
+        let airborne = game.active_fruits()[0];
+        assert!(airborne.omega > 0 && airborne.omega < merged.omega);
+        assert_eq!(
+            airborne.angle,
+            merged.angle.wrapping_add_signed(airborne.omega)
+        );
     }
 
     #[test]
@@ -244,9 +308,15 @@ mod tests {
         game.push_fruit(test_body(8, 60, JAR_HEIGHT_PX - 24, 0, 0));
         game.push_fruit(test_body(2, 66, JAR_HEIGHT_PX - 24 - 24 - 12, 0, 0));
 
+        let mut rolled = false;
         for _ in 0..90 {
             game.step_frame();
+            rolled |= game
+                .active_fruits()
+                .iter()
+                .any(|f| f.tier == 2 && f.y_px() < JAR_HEIGHT_PX - 12 && f.omega > 0);
         }
+        assert!(rolled, "the face should turn while rolling down the dome");
 
         let moss = game
             .active_fruits()
@@ -278,6 +348,8 @@ mod tests {
         game.best_combo = 4;
         game.push_fruit(test_body(5, 42, 100, -18, 12));
         game.push_fruit(test_body(2, 80, 110, 24, 0));
+        game.fruits[0].angle = 54321;
+        game.fruits[0].omega = -387;
 
         let mut save = SaveData {
             version: SAVE_VERSION,
@@ -317,6 +389,8 @@ mod tests {
         let restored = GameState::from_saved_run(decoded.active_run.as_ref().unwrap(), 500);
         assert_eq!(restored.fruit_count(), 2);
         assert_eq!(restored.score, 1480);
+        assert_eq!(restored.fruits[0].angle, 54321);
+        assert_eq!(restored.fruits[0].omega, -387);
 
         save.record_game_over(&restored);
         assert!(save.active_run.is_none());

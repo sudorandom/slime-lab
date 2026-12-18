@@ -1,15 +1,12 @@
-//! Tilemap and fast upright hardware sprite rendering for Mochi Pop GBA (240x160).
-//!
-//! Uses per-background tile caches so idle frames perform zero VRAM mutations, and crisp
-//! non-affine `Object` sprites for every bakery treat (half the GBA scanline OAM pixel cost
-//! compared to affine sprites, with zero distracting spin!).
+//! Cached tilemaps and hardware sprite rendering for Slime Lab GBA (240x160).
 
 use agb::display::{
-    object::{Object, SpriteVram},
+    object::{AffineMatrixObject, AffineMode, Object, ObjectAffine, SpriteVram},
     tile_data::TileData,
     tiled::{RegularBackground, RegularBackgroundSize, TileFormat, TileSetting},
-    GraphicsFrame, Priority,
+    AffineMatrix, GraphicsFrame, Priority,
 };
+use agb::fixnum::Num;
 use slime_core::{
     fruit_def, GameState, SaveData, BGM_TRACK_COUNT, JAR_HEIGHT_PX, JAR_WIDTH_PX, NUM_TIERS,
 };
@@ -136,6 +133,7 @@ pub struct Renderer {
     pub bg_overlay: CachedBg,
     /// Pre-loaded OBJ VRAM handles so per-frame sprite submission skips all HashMap lookups.
     slime_vram: [SpriteVram; NUM_TIERS],
+    rotations: [AffineMatrixObject; 128],
     hat_vram: [SpriteVram; 2],
     fx_vram: [SpriteVram; 8],
     badge_vram: [SpriteVram; 6],
@@ -155,6 +153,7 @@ impl Renderer {
             bg_ui: CachedBg::new(Priority::P1),
             bg_overlay: CachedBg::new(Priority::P0),
             slime_vram,
+            rotations: core::array::from_fn(|i| slime_rotation(i).into()),
             hat_vram,
             fx_vram,
             badge_vram,
@@ -657,7 +656,7 @@ impl Renderer {
     }
 
     // =========================================================================
-    // Frame Commit & Fast Non-Affine Hardware OAM Sprite Submission
+    // Frame Commit & Hardware OAM Sprite Submission
     // =========================================================================
 
     pub fn show(
@@ -751,7 +750,10 @@ impl Renderer {
             }
         }
 
-        // 5. All Active Upright Slimes (Pre-cached VRAM handles, zero HashMap lookups!)
+        // The GBA has 32 affine slots. On crowded boards share 31 nonzero
+        // rotations, leaving one slot for an impact. Upright sprites use none.
+        let crowded = game.fruit_count() > 32;
+        let mut can_squish = true;
         for f in game.active_fruits() {
             let idx = (f.tier as usize).min(NUM_TIERS - 1);
             let half = tile_ids::fruit_sprite(f.tier).1;
@@ -769,13 +771,47 @@ impl Renderer {
                 continue;
             }
 
-            let mut obj = Object::new(self.slime_vram[idx].clone());
-            obj.set_pos((px, py)).set_priority(Priority::P1);
-            obj.show(frame);
+            let rotation = if crowded {
+                (f.angle.wrapping_add(1024) >> 11) as usize * 4
+            } else {
+                (f.angle.wrapping_add(256) >> 9) as usize
+            };
+            let squish = if can_squish { f.squish_fp() } else { 0 };
+            let sprite = self.slime_vram[idx].clone();
+            if squish != 0 {
+                can_squish = !crowded;
+                // Inverse scaling in screen space keeps compression vertical as
+                // the face turns. Offset the centre to keep the base planted.
+                let scale = AffineMatrix::from_scale(
+                    (
+                        Num::from_raw(256 - squish),
+                        Num::from_raw(256 + squish + ((squish * squish) >> 8)),
+                    )
+                        .into(),
+                );
+                let matrix = slime_rotation(rotation) * scale;
+                let offset = (fruit_def(f.tier).radius_px * squish + 128) >> 8;
+                let mut obj = ObjectAffine::new(sprite, matrix.into(), AffineMode::AffineDouble);
+                obj.set_pos((px - half, py - half + offset))
+                    .set_priority(Priority::P1);
+                obj.show(frame);
+            } else if rotation == 0 {
+                let mut obj = Object::new(sprite);
+                obj.set_pos((px, py)).set_priority(Priority::P1);
+                obj.show(frame);
+            } else {
+                let mut obj =
+                    ObjectAffine::new(sprite, self.rotations[rotation].clone(), AffineMode::Affine);
+                obj.set_pos((px, py)).set_priority(Priority::P1);
+                obj.show(frame);
+            }
         }
-
-        let _ = (JAR_WIDTH_PX, JAR_HEIGHT_PX, NUM_TIERS);
     }
+}
+
+fn slime_rotation(index: usize) -> AffineMatrix {
+    // GBA matrices map screen pixels back to the sprite, so invert the roll.
+    AffineMatrix::from_rotation(Num::from_raw(-2 * index as i32))
 }
 
 // =============================================================================

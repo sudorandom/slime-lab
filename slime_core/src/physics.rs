@@ -9,7 +9,7 @@
 //!   40-slime stacks rock-solid well inside a 60 FPS VBlank budget.
 
 use crate::fruits::{
-    fruit_def, isqrt_u32, DOUBLE_CROWN_BONUS, FP_ONE, FP_SHIFT, INV_DIST_Q4, INV_RSUM_Q4,
+    fruit_def, isqrt_u32, DOUBLE_CROWN_BONUS, FP_ONE, FP_SHIFT, FRUITS, INV_DIST_Q4, INV_RSUM_Q4,
     MASS_RATIO_LUT, MAX_DIST_Q4, MAX_RSUM_PX, MAX_SPAWN_TIER, MAX_TIER, NUM_TIERS,
 };
 use crate::rng::XorShift32;
@@ -49,6 +49,21 @@ const PENETRATION_SLOP_FP: i32 = 26;
 const SLEEP_THRESHOLD_FRAMES: u8 = 18;
 /// Sub-pixel hysteresis deadband (~0.625 px) preventing +/-1px boundary flicker while settling.
 const RENDER_HYSTERESIS_FP: i32 = 160;
+/// Angular units per pixel of rolling travel, 65536 / (2πr), rounded at compile time.
+const ROLL_PER_PX: [i32; NUM_TIERS] = {
+    let mut rates = [0; NUM_TIERS];
+    let mut i = 0;
+    while i < NUM_TIERS {
+        let r = FRUITS[i].radius_px;
+        rates[i] = (10430 + r / 2) / r;
+        i += 1;
+    }
+    rates
+};
+const SQUISH_IMPACT_FP: i32 = FP_ONE * 3 / 2;
+/// Vertical compression in Q8, followed by a smaller stretch and settling wobble.
+const SQUISH: [i32; 11] = [0, 5, 9, 4, -10, -20, -16, 0, 24, 40, 32];
+const SQUISH_FRAMES: u8 = (SQUISH.len() - 1) as u8;
 
 pub const DROP_COOLDOWN_FRAMES: u8 = 22;
 pub const SPAWN_GRACE_FRAMES: u8 = 55;
@@ -72,13 +87,14 @@ pub struct FruitBody {
     /// Pre-step coordinates for accurate sleep detection across sort-and-sweep reordering.
     prev_x: i32,
     prev_y: i32,
-    /// Retained for save-schema compatibility.
+    /// Clockwise orientation in 1/65536 turns and angular velocity per frame.
     pub angle: u16,
     pub omega: i16,
     /// Frames remaining before this piece can trigger the top overflow danger line.
     pub grace: u8,
     /// Brief post-merge visual pop timer (small vertical bounce highlight).
     pub pop_timer: u8,
+    squish_timer: u8,
     /// Tracks whether this dropped piece has already played its soft landing tap.
     pub has_landed: bool,
     /// Consecutive calm frames while supported; >= `SLEEP_THRESHOLD_FRAMES` sleeps cleanly.
@@ -104,6 +120,7 @@ impl FruitBody {
         omega: 0,
         grace: 0,
         pop_timer: 0,
+        squish_timer: 0,
         has_landed: true,
         calm_frames: 0,
         supported: false,
@@ -123,6 +140,32 @@ impl FruitBody {
     #[inline]
     pub fn radius_fp(&self) -> i32 {
         fruit_def(self.tier).radius_fp()
+    }
+
+    #[inline]
+    pub fn squish_fp(&self) -> i32 {
+        SQUISH[self.squish_timer as usize]
+    }
+
+    /// Measure travel after collision correction, including motion down other slimes.
+    /// Keep some spin when leaving a slope, and freeze the final pose at rest.
+    #[inline]
+    fn update_roll(&mut self) {
+        if self.is_sleeping() {
+            self.omega = 0;
+            return;
+        }
+        self.omega = if self.supported {
+            let dx = (self.x - self.prev_x).clamp(-MAX_SPEED_FP, MAX_SPEED_FP);
+            if dx.abs() < 8 {
+                0
+            } else {
+                ((dx * ROLL_PER_PX[self.tier as usize] + FP_ONE / 2) >> FP_SHIFT) as i16
+            }
+        } else {
+            (self.omega as i32 * 63 / 64) as i16
+        };
+        self.angle = self.angle.wrapping_add_signed(self.omega);
     }
 
     #[inline]
@@ -341,6 +384,7 @@ impl GameState {
             omega: 0,
             grace: SPAWN_GRACE_FRAMES,
             pop_timer: 0,
+            squish_timer: 0,
             has_landed: false,
             calm_frames: 0,
             supported: false,
@@ -514,6 +558,7 @@ impl GameState {
             f.prev_y = f.y;
             f.grace = f.grace.saturating_sub(1);
             f.pop_timer = f.pop_timer.saturating_sub(1);
+            f.squish_timer = f.squish_timer.saturating_sub(1);
             f.merged_this_step = false;
 
             if f.is_sleeping() {
@@ -566,6 +611,9 @@ impl GameState {
             if f.y > max_y {
                 f.y = max_y;
                 if f.vy > 0 {
+                    if f.vy > SQUISH_IMPACT_FP {
+                        f.squish_timer = SQUISH_FRAMES;
+                    }
                     if !f.has_landed {
                         f.has_landed = true;
                         if f.vy > 220 {
@@ -616,6 +664,7 @@ impl GameState {
                     f.calm_frames = 0;
                 }
             }
+            f.update_roll();
             f.sync_render_pos();
 
             if f.grace == 0 && (f.y - fruit_def(f.tier).radius_fp()) < DANGER_LINE_Y_FP {
@@ -800,6 +849,16 @@ impl GameState {
                     let imp_a = (j_imp * ratio_a) >> 8;
                     let imp_b = j_imp - imp_a;
 
+                    // Compress along screen Y on firm landings, sparing glancing contacts.
+                    if ny.abs() > FP_ONE / 2 {
+                        if imp_a > SQUISH_IMPACT_FP {
+                            a.squish_timer = SQUISH_FRAMES;
+                        }
+                        if imp_b > SQUISH_IMPACT_FP {
+                            b.squish_timer = SQUISH_FRAMES;
+                        }
+                    }
+
                     a.vx -= (nx * imp_a) >> FP_SHIFT;
                     a.vy -= (ny * imp_a) >> FP_SHIFT;
                     b.vx += (nx * imp_b) >> FP_SHIFT;
@@ -941,6 +1000,8 @@ impl GameState {
             let r_new = def.radius_fp();
             let clamped_x = mid_x.clamp(r_new, JAR_WIDTH_FP - r_new);
             let clamped_y = mid_y.min(JAR_HEIGHT_FP - r_new);
+            // Blend along the shorter arc so a merge across zero stays near zero.
+            let angle_delta = b.angle.wrapping_sub(a.angle) as i16;
 
             self.fruits[idx_a] = FruitBody {
                 tier: next_tier,
@@ -952,10 +1013,11 @@ impl GameState {
                 render_y_px: ((clamped_y + (FP_ONE >> 1)) >> FP_SHIFT) as i16,
                 prev_x: clamped_x,
                 prev_y: clamped_y,
-                angle: 0,
-                omega: 0,
+                angle: a.angle.wrapping_add_signed(angle_delta / 2),
+                omega: ((a.omega as i32 + b.omega as i32) / 2) as i16,
                 grace: 18,
                 pop_timer: 10,
+                squish_timer: SQUISH_FRAMES,
                 has_landed: true,
                 calm_frames: 0,
                 supported: false,
@@ -1028,8 +1090,8 @@ impl GameState {
                 y_fp: f.y,
                 vx_fp: f.vx,
                 vy_fp: f.vy,
-                angle: 0,
-                omega: 0,
+                angle: f.angle,
+                omega: f.omega,
             };
         }
         SavedRun {
@@ -1072,10 +1134,11 @@ impl GameState {
                 render_y_px: ((y + (FP_ONE >> 1)) >> FP_SHIFT) as i16,
                 prev_x: x,
                 prev_y: y,
-                angle: 0,
-                omega: 0,
+                angle: sf.angle,
+                omega: sf.omega,
                 grace: 24,
                 pop_timer: 0,
+                squish_timer: 0,
                 has_landed: true,
                 calm_frames: 0,
                 supported: false,
